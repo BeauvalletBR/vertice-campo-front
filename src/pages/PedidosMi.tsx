@@ -651,17 +651,17 @@ export default function PedidosMi() {
             <h1 className="mt-1 text-2xl font-black tracking-tight text-[#123A68] sm:text-3xl">Pedidos MI</h1>
             <p className="mt-1 text-sm font-medium text-[#60758A]">Planeje cargas e compare peso e preço com o pedido atual do ERP.</p>
           </div>
-          <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={() => setShowDatabaseQuery(true)} className="border-[#B8CADB] text-[#173D6E]">
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+            <Button variant="outline" onClick={() => setShowDatabaseQuery(true)} className="w-full border-[#B8CADB] px-2 text-[#173D6E] sm:w-auto sm:px-4">
               <Database className="mr-2 h-4 w-4" />Consulta no banco
             </Button>
-            <Button variant="outline" onClick={() => void loadPanel(true)} disabled={refreshing} className="border-[#B8CADB] text-[#173D6E]">
+            <Button variant="outline" onClick={() => void loadPanel(true)} disabled={refreshing} className="w-full border-[#B8CADB] px-2 text-[#173D6E] sm:w-auto sm:px-4">
               <RefreshCw className={`mr-2 h-4 w-4 ${refreshing ? "animate-spin" : ""}`} />Atualizar
             </Button>
-            <Button variant="outline" onClick={() => void exportPedidosMiPdf(sortedOrders)} disabled={!sortedOrders.length} className="border-emerald-300 text-emerald-800 hover:bg-emerald-50">
+            <Button variant="outline" onClick={() => void exportPedidosMiPdf(sortedOrders)} disabled={!sortedOrders.length} className="w-full border-emerald-300 text-emerald-800 hover:bg-emerald-50 sm:w-auto">
               <FileDown className="mr-2 h-4 w-4" />PDF
             </Button>
-            <Button onClick={() => setCreatingLoad(true)} className="bg-[#173D6E] font-bold hover:bg-[#102E53]">
+            <Button onClick={() => setCreatingLoad(true)} className="w-full bg-[#173D6E] font-bold hover:bg-[#102E53] sm:w-auto">
               <Plus className="mr-2 h-4 w-4" />Nova carga
             </Button>
           </div>
@@ -683,16 +683,16 @@ export default function PedidosMi() {
               <Label className="text-[10px] font-black uppercase tracking-wider text-[#526B83]">Status</Label>
               <Select value={status} onValueChange={setStatus}><SelectTrigger className="mt-1.5"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="PENDENTE">Pendente</SelectItem><SelectItem value="CARREGADO">Carregado</SelectItem><SelectItem value="CANCELADO">Cancelado</SelectItem></SelectContent></Select>
             </div>
-            <Button onClick={() => void loadPanel(true)} className="self-end bg-[#1B58A0] hover:bg-[#154781]"><Search className="mr-2 h-4 w-4" />Filtrar</Button>
-            <Button variant="outline" onClick={() => void clearFilters()} disabled={refreshing} className="self-end border-[#B8CADB] text-[#173D6E]"><RotateCcw className="mr-2 h-4 w-4" />Limpar filtros</Button>
+            <Button onClick={() => void loadPanel(true)} className="w-full self-end bg-[#1B58A0] hover:bg-[#154781]"><Search className="mr-2 h-4 w-4" />Filtrar</Button>
+            <Button variant="outline" onClick={() => void clearFilters()} disabled={refreshing} className="w-full self-end border-[#B8CADB] text-[#173D6E]"><RotateCcw className="mr-2 h-4 w-4" />Limpar filtros</Button>
           </div>
         </Card>
 
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <div className="grid grid-cols-2 gap-2 sm:gap-3 lg:grid-cols-5">
           {metricCards.map(({ label, value, icon: Icon, tone }) => (
-            <Card key={label} className="flex min-h-[94px] items-center gap-3 border-[#CFDCE8] bg-white p-4 shadow-sm">
-              <div className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tone === "green" ? "bg-emerald-50 text-emerald-700" : tone === "orange" ? "bg-orange-50 text-orange-700" : "bg-[#EDF4FB] text-[#1B58A0]"}`}><Icon className="h-5 w-5" /></div>
-              <div className="min-w-0"><p className="text-[10px] font-black uppercase tracking-wider text-[#6A8197]">{label}</p><p className="mt-1 truncate text-xl font-black text-[#123A68]">{value}</p></div>
+            <Card key={label} className="flex min-h-[82px] min-w-0 items-center gap-2 border-[#CFDCE8] bg-white p-3 shadow-sm sm:min-h-[94px] sm:gap-3 sm:p-4">
+              <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg sm:h-11 sm:w-11 sm:rounded-xl ${tone === "green" ? "bg-emerald-50 text-emerald-700" : tone === "orange" ? "bg-orange-50 text-orange-700" : "bg-[#EDF4FB] text-[#1B58A0]"}`}><Icon className="h-4 w-4 sm:h-5 sm:w-5" /></div>
+              <div className="min-w-0"><p className="text-[9px] font-black uppercase tracking-wider text-[#6A8197] sm:text-[10px]">{label}</p><p className="mt-1 break-words text-base font-black leading-tight text-[#123A68] sm:truncate sm:text-xl">{value}</p></div>
             </Card>
           ))}
         </div>
@@ -723,9 +723,64 @@ export default function PedidosMi() {
                       <span>Embarque: <strong>{formatDate(group.shippingDate)}</strong></span>
                       <span>Total: <strong>{kg.format(groupPlanned)} kg</strong></span>
                     </div>
-                    <Button type="button" size="sm" onClick={() => openAddOrderToLoad(group.orders)} className="shrink-0 bg-[#173D6E] font-bold hover:bg-[#102E53]"><Plus className="mr-1.5 h-4 w-4" />Adicionar pedido</Button>
+                    <Button type="button" size="sm" onClick={() => openAddOrderToLoad(group.orders)} className="w-full shrink-0 bg-[#173D6E] font-bold hover:bg-[#102E53] sm:w-auto"><Plus className="mr-1.5 h-4 w-4" />Adicionar pedido</Button>
                   </header>
-                  <table className="w-full table-fixed border-collapse text-[10px] xl:text-[11px]">
+                  <div className="space-y-3 bg-[#F3F7FB] p-2.5 xl:hidden">
+                    {group.orders.map((order) => {
+                      const orderPlanned = order.ITENS.reduce((sum, item) => sum + Number(item.PESO_PEDIDO || 0), 0);
+                      const orderSystem = order.ITENS.reduce((sum, item) => sum + Number(item.PESO_SISTEMA || 0), 0);
+                      const orderDifference = orderSystem - orderPlanned;
+                      return <article key={`mobile-order-${order.ID_PEDIDO_MI}`} className="overflow-hidden rounded-xl border border-[#C9D7E4] bg-white shadow-sm">
+                        <div className="border-b border-[#D8E3EC] bg-[#F8FBFD] p-3">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <button type="button" onClick={() => openEdit(order)} className="text-left text-sm font-black text-[#1B58A0] hover:underline">Pedido {order.NROPEDIDO || "manual"}</button>
+                              <p className="mt-1 break-words text-sm font-black leading-5 text-[#123A68]">{order.CLIENTE}</p>
+                              <p className="mt-0.5 text-[11px] font-bold text-[#6A8197]">{order.UF || "UF não informada"} · {order.ITENS.length} produto(s)</p>
+                            </div>
+                            <div className="flex shrink-0 gap-1">
+                              <Button size="icon" variant="outline" title="Editar pedido e produtos" onClick={() => openEdit(order)} className="h-9 w-9 border-[#BDD0E1] text-[#1B58A0]"><Pencil className="h-4 w-4" /></Button>
+                              <Button size="icon" variant="outline" title="Remover pedido" onClick={() => setRemoving(order)} className="h-9 w-9 border-red-200 text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" /></Button>
+                            </div>
+                          </div>
+                          <div className="mt-3 grid grid-cols-2 gap-2">
+                            <div className="rounded-lg border border-[#D6E1EA] bg-white p-2.5"><p className="text-[9px] font-black uppercase tracking-wider text-[#71869A]">Total pedido</p><p className="mt-1 text-sm font-black text-[#123A68]">{kg.format(orderPlanned)} kg</p></div>
+                            <div className="rounded-lg border border-[#D6E1EA] bg-white p-2.5"><p className="text-[9px] font-black uppercase tracking-wider text-[#71869A]">No sistema</p><p className="mt-1 text-sm font-black text-[#123A68]">{kg.format(orderSystem)} kg</p></div>
+                          </div>
+                          <div className="mt-2 grid grid-cols-[minmax(0,1fr)_minmax(145px,0.9fr)] items-end gap-2">
+                            <div className={`rounded-lg border p-2.5 ${orderDifference === 0 ? "border-slate-200 bg-slate-50 text-[#365675]" : "border-red-200 bg-red-50 text-red-700"}`}><p className="text-[9px] font-black uppercase tracking-wider">Diferença de peso</p><p className="mt-1 text-sm font-black">{kg.format(orderDifference)} kg</p></div>
+                            <div><Label className="text-[9px] font-black uppercase tracking-wider text-[#526B83]">Status</Label><Select value={order.STATUS} disabled={savingInlineStatus === order.ID_PEDIDO_MI} onValueChange={(value: PedidoMiStatus) => void saveInlineStatus(order, value)}><SelectTrigger className={`mt-1 h-10 w-full px-2 text-[10px] font-black ${statusStyle[order.STATUS]}`}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="PENDENTE">Pendente</SelectItem><SelectItem value="PROGRAMADO">Programado</SelectItem><SelectItem value="CARREGADO">Carregado</SelectItem><SelectItem value="CANCELADO">Cancelado</SelectItem></SelectContent></Select></div>
+                          </div>
+                        </div>
+                        <div className="divide-y divide-[#DFE8F0]">
+                          {order.ITENS.map((item) => {
+                            const priceDifference = item.DIFERENCA_PRECO == null ? null : Number(item.DIFERENCA_PRECO);
+                            const weightDifference = Number(item.DIFERENCA_PESO || 0);
+                            return <div key={`mobile-item-${item.ID_PEDIDO_MI_ITEM || item.ORDEM}`} className="p-3">
+                              <div className="flex items-start gap-2">
+                                <span className="shrink-0 rounded-md bg-[#EAF2FA] px-2 py-1 font-mono text-[11px] font-black text-[#1B58A0]">{item.SEQPRODUTO || "Manual"}</span>
+                                <p className="min-w-0 break-words text-xs font-bold leading-5 text-[#173D6E]">{item.PRODUTO || "Descrição não informada"}</p>
+                              </div>
+                              <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-xs">
+                                <MobileItemFact label="Peso pedido" value={`${kg.format(item.PESO_PEDIDO)} kg`} />
+                                <MobileItemFact label="Peso sistema" value={`${kg.format(item.PESO_SISTEMA)} kg`} />
+                                <MobileItemFact label="Preço pedido" value={item.PRECO_PEDIDO == null ? "-" : money.format(item.PRECO_PEDIDO)} />
+                                <MobileItemFact label="Preço sistema" value={item.PRECO_SISTEMA == null ? "-" : money.format(item.PRECO_SISTEMA)} />
+                                <MobileItemFact label="Diferença de peso" value={`${kg.format(weightDifference)} kg`} alert={Math.abs(weightDifference) > 0.0001} />
+                                <MobileItemFact label="Diferença de preço" value={priceDifference == null ? "-" : money.format(priceDifference)} alert={priceDifference != null && Math.abs(priceDifference) > 0.0001} />
+                              </div>
+                            </div>;
+                          })}
+                        </div>
+                        {order.OBSERVACAO && <p className="border-t border-[#DFE8F0] bg-[#F8FBFD] px-3 py-2.5 text-xs font-medium text-[#60758A]"><strong>Observação:</strong> {order.OBSERVACAO}</p>}
+                      </article>;
+                    })}
+                    <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#B8CADB] bg-[#EAF2F8] p-3 text-[#123A68]">
+                      <div><p className="text-[9px] font-black uppercase tracking-wider text-[#607A90]">Total da carga</p><p className="mt-1 text-sm font-black">{kg.format(groupPlanned)} kg</p></div>
+                      <div className="text-right"><p className="text-[9px] font-black uppercase tracking-wider text-[#607A90]">Total no sistema</p><p className="mt-1 text-sm font-black">{kg.format(groupSystem)} kg</p></div>
+                    </div>
+                  </div>
+                  <table className="hidden w-full table-fixed border-collapse text-[10px] xl:table xl:text-[11px]">
                     <thead className="bg-[#EAF1F7] text-[#355675]">
                       <tr>
                         <th className="w-[7%] px-1.5 py-2 text-left">Nº pedido</th>
@@ -1039,6 +1094,13 @@ export default function PedidosMi() {
       <AlertDialog open={Boolean(removing)} onOpenChange={(open) => !open && setRemoving(null)}><AlertDialogContent><AlertDialogHeader><AlertDialogTitle>Remover este lançamento?</AlertDialogTitle><AlertDialogDescription>{removing ? `${removing.NOME_CARGA} · ${removing.CLIENTE}. O pedido do ERP não será alterado.` : ""}</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Cancelar</AlertDialogCancel><AlertDialogAction onClick={() => void remove()} className="bg-red-600 hover:bg-red-700">Remover</AlertDialogAction></AlertDialogFooter></AlertDialogContent></AlertDialog>
     </div>
   );
+}
+
+function MobileItemFact({ label, value, alert = false }: { label: string; value: string; alert?: boolean }) {
+  return <div className={`min-w-0 rounded-lg border px-2.5 py-2 ${alert ? "border-amber-300 bg-amber-50" : "border-[#DFE7EF] bg-[#F8FAFC]"}`}>
+    <p className={`text-[9px] font-black uppercase tracking-wider ${alert ? "text-amber-800" : "text-[#71869A]"}`}>{label}</p>
+    <p className={`mt-1 break-words text-xs font-black ${alert ? "text-amber-900" : "text-[#173D6E]"}`}>{value}</p>
+  </div>;
 }
 
 type LoadDraftOrder = {

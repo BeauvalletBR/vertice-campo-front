@@ -358,14 +358,14 @@ const compareTableValues = (first: unknown, second: unknown, direction: SortDire
 export default function Contratos() {
   const location = useLocation();
   const navigate = useNavigate();
-  const [data, setData] = useState<ContractsPanelResponse | null>(null);
+  const [data, setData] = useState<ContractsPanelResponse | null>(() => contractsApi.getCachedPanel());
   const [workspaceView, setWorkspaceView] = useState<ContractWorkspaceView>(
     contractWorkspaceFromLocation(location.pathname, location.search),
   );
   const workspaceViewRef = useRef<ContractWorkspaceView>(workspaceView);
   const workspaceScrollPositions = useRef<Partial<Record<ContractWorkspaceView, number>>>({});
   const [exporting, setExporting] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !contractsApi.getCachedPanel());
   const [syncingStock, setSyncingStock] = useState(false);
   const [saving, setSaving] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
@@ -384,10 +384,10 @@ export default function Contratos() {
   const [disregardContract, setDisregardContract] = useState<ExportContract | null>(null);
   const [disregardNote, setDisregardNote] = useState("");
 
-  const loadPanel = async (silent = false, refreshStock = false, recalculate = false) => {
+  const loadPanel = async (silent = false, refreshStock = false, recalculate = false, forceNetwork = false) => {
     if (!silent) setLoading(true);
     try {
-      setData(await contractsApi.getPanel(refreshStock, recalculate));
+      setData(await contractsApi.getPanel(refreshStock, recalculate, forceNetwork));
     } catch (error) {
       toast.error(errorMessage(error));
     } finally {
@@ -396,7 +396,7 @@ export default function Contratos() {
   };
 
   useEffect(() => {
-    void loadPanel();
+    if (!contractsApi.getCachedPanel()) void loadPanel();
   }, []);
 
   useEffect(() => {
@@ -3125,7 +3125,7 @@ function ModernStockOperationsLayout({
         <div className="grid flex-1 gap-3 sm:grid-cols-3">
           <div className="rounded-lg border border-blue-200 bg-blue-50 p-3"><p className="text-[9px] font-black uppercase tracking-wider text-blue-700">Resultado do filtro</p><p className="mt-1 text-lg font-black text-blue-900">{sortedReviewRows.length} linha(s)</p><p className="text-xs font-bold text-blue-700">{formatKg(filteredReviewWeight)}</p></div>
           <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3"><p className="text-[9px] font-black uppercase tracking-wider text-emerald-700">Linhas marcadas</p><p className="mt-1 text-lg font-black text-emerald-900">{selectedVisibleReviewRows.length}</p><p className="text-xs font-bold text-emerald-700">{formatKg(selectedReviewWeight)}</p></div>
-          <label className="block"><span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-[#526A80]">Ação para as linhas marcadas</span><select value={bulkReviewDecision} onChange={(event) => setBulkReviewDecision(event.target.value as typeof bulkReviewDecision)} className="h-11 w-full rounded-md border border-input bg-white px-3 text-sm font-bold"><option value="">Selecionar ação</option><option value="SEPARADO">Manter separado</option><option value="DISPONIVEL">Disponibilizar para alocação</option><option value="REPROCESSO">Encaminhar para reprocesso</option></select></label>
+          <label className="block"><span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-[#526A80]">Ação para as linhas marcadas</span><select value={bulkReviewDecision} onChange={(event) => setBulkReviewDecision(event.target.value as typeof bulkReviewDecision)} className="h-11 w-full rounded-md border border-input bg-white px-3 text-sm font-bold"><option value="">Selecionar ação</option><option value="SEPARADO">Voltar para revisão / manter separado</option><option value="DISPONIVEL">Disponibilizar para alocação</option><option value="REPROCESSO">Encaminhar para reprocesso</option></select></label>
         </div>
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
           {bulkReviewDecision === "REPROCESSO" && <label className="block"><span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-[#526A80]">Data do reprocesso</span><Input type="date" value={bulkReviewDate} onChange={(event) => setBulkReviewDate(event.target.value)} className="h-11" /></label>}
@@ -3156,7 +3156,26 @@ function ModernStockOperationsLayout({
             <TableCell className="text-right text-xs font-black">{formatKg(lot.PESO_LIVRE_ESTIMADO)}</TableCell>
             <TableCell className="text-center text-xs font-black">{relatedContracts.length}</TableCell>
             <TableCell><ValidityBadge status={lot.SITUACAO_VALIDADE} /></TableCell>
-            <TableCell className="text-center"><Eye className="mx-auto h-4 w-4 text-[#174A78]" /></TableCell>
+            <TableCell className="text-center" onClick={(event) => event.stopPropagation()}>
+              {lot.DECISAO_LOTE === "DISPONIVEL" || lot.DECISAO_LOTE === "ALOCAR" ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={lotSaving === key}
+                  onClick={() => void onSaveLotTreatment(item, lot, "SEPARADO")}
+                  className="h-8 whitespace-nowrap border-orange-300 bg-orange-50 px-2.5 text-[10px] font-black text-orange-900 hover:bg-orange-100"
+                  title="Retirar do estoque disponível e devolver para Revisão de datas"
+                >
+                  <RotateCcw className={`mr-1.5 h-3.5 w-3.5 ${lotSaving === key ? "animate-spin" : ""}`} />
+                  {lotSaving === key ? "Voltando..." : "Voltar para revisão"}
+                </Button>
+              ) : (
+                <button type="button" onClick={() => setSelectedReviewKey(key)} className="rounded-md p-2 text-[#174A78] hover:bg-blue-50" title="Abrir decisão do lote" aria-label="Abrir decisão do lote">
+                  <Eye className="h-4 w-4" />
+                </button>
+              )}
+            </TableCell>
           </TableRow>;
         })}</TableBody></Table>
       </div></CardContent></Card>

@@ -25,6 +25,8 @@ export interface WeeklyPlanningConfiguredProduct {
   MACRO: "DT DESOS" | "TR DESOS" | string;
   SUBGRUPO_GER_REND: string;
   MAT_PRIMA?: string | null;
+  RESFCONG?: string | null;
+  MERCADO?: string | null;
   RENDIMENTO_PCT: number;
   SELECIONADO: "S" | "N";
 }
@@ -33,10 +35,26 @@ export interface WeeklyPlanningProduct {
   SEQPRODUTO: number;
   DESCRICAO: string;
   PESO_CONTRATO: number;
+  PESO_COBERTO?: number;
+  SALDO_REAL?: number;
+  PESO_PLANEJADO_FUTURO?: number;
+  SALDO_A_PLANEJAR?: number;
   SUBGRUPO_GER_REND?: string | null;
+  MACRO?: string | null;
   MAT_PRIMA?: string | null;
   RESFCONG?: string | null;
   RENDIMENTO_PCT: number;
+}
+
+export interface WeeklyPlanningContractGroup {
+  MACRO: string;
+  SUBGRUPO_GER_REND: string;
+  MAT_PRIMA?: string | null;
+  RESFCONG?: string | null;
+  SALDO_A_PLANEJAR: number;
+  RENDIMENTO_EFETIVO_PCT: number;
+  SEQPRODUTOS: number[];
+  COMPATIBILIDADE: "CADASTRO_MESTRE";
 }
 
 export interface WeeklyPlanningContract {
@@ -44,7 +62,9 @@ export interface WeeklyPlanningContract {
   NROCONTRATO: string;
   CLIENTE: string;
   DTA_EMBARQUE?: string | null;
+  SALDO_A_PLANEJAR?: number;
   PRODUTOS: WeeklyPlanningProduct[];
+  GRUPOS?: WeeklyPlanningContractGroup[];
 }
 
 export interface WeeklyPlanningDay {
@@ -53,22 +73,35 @@ export interface WeeklyPlanningDay {
   ARROBA_MEDIA_ESCALA: number;
   ANIMAIS_SIMULADOS: number;
   ARROBA_MEDIA_SIMULACAO: number;
+  SIMULACAO_MODO?: "COMPLETAR" | "ADICIONAR" | "LEGADO" | null;
+  SIMULACAO_QUANTIDADE?: number;
+  SIMULACAO_ATUALIZADO_EM?: string | null;
+  SIMULACAO_ATUALIZADO_POR?: string | null;
   ANIMAIS_TOTAL: number;
   ARROBA_MEDIA_TOTAL: number;
   PECAS_DISPONIVEIS: number;
   PESO_CARCACA_BRUTO_KG: number;
   PESO_CARCACA_LIQUIDO_KG: number;
+  PESO_MEDIO_TRASEIRO_PECA_KG?: number;
+  PESO_MEDIO_DIANTEIRO_PECA_KG?: number;
+  PESO_MEDIO_PONTA_AGULHA_PECA_KG?: number;
 }
 
 export interface WeeklyPlanningItem {
   ID_ITEM: number;
   ID_SEMANA: number;
-  SEQCONTRATO: number;
+  DESTINO_TIPO?: "CONTRATO" | "MI" | "SV";
+  ID_OPERACAO?: string | null;
+  ORIGEM?: "MANUAL" | "AUTOMATICO" | "AJUSTADO";
+  PRIORIDADE?: number;
+  SEQCONTRATO?: number | null;
   NROCONTRATO: string;
   CLIENTE: string;
   SEQPRODUTO: number;
   DESCRICAO_PRODUTO: string;
   SUBGRUPO_GER_REND: string;
+  MACRO?: string | null;
+  REFERENCIA_GENERICA?: "S" | "N";
   PESO_CONTRATO: number;
   PESO_PLANEJADO: number;
   RENDIMENTO_PCT: number;
@@ -109,6 +142,7 @@ export interface WeeklyPlanningWeek {
   SIMULACAO_ARROBA_MEDIA: number;
   SIMULACAO_QTD_DIAS: number;
   SIMULACAO_ANIMAIS_DIA: number;
+  SIMULACAO_DIARIA_ATIVA?: "S" | "N";
   QUEBRA_FRIO_PCT: number;
   PCT_TRASEIRO: number;
   PCT_DIANTEIRO: number;
@@ -128,6 +162,9 @@ export interface WeeklyPlanningSubgroup {
 
 export interface WeeklyPlanningPanel {
   estrutura_configurada: boolean;
+  destinos_configurados?: boolean;
+  simulacao_diaria_configurada?: boolean;
+  planejamento_automatico_configurado?: boolean;
   semanas: WeeklyPlanningWeek[];
   contratos: WeeklyPlanningContract[];
   subgrupos: WeeklyPlanningSubgroup[];
@@ -153,6 +190,62 @@ export type DistributionPayload = Pick<WeeklyPlanningItem,
   "PECAS_SEX" | "PECAS_SAB" | "PECAS_DOM"
 > & { observacao?: string | null; versao?: number | null };
 
+export type SimulationMode = "COMPLETAR" | "ADICIONAR";
+
+export interface DailySimulationPayload {
+  data_abate: string;
+  modo: SimulationMode;
+  quantidade: number;
+  arroba_media: number;
+}
+
+export interface AutomaticPlanningPreviewItem extends DistributionPayload {
+  DESTINO_TIPO: "CONTRATO";
+  SEQCONTRATO: number;
+  NROCONTRATO: string;
+  CLIENTE: string;
+  DTA_EMBARQUE?: string | null;
+  SEQPRODUTO: number;
+  DESCRICAO_PRODUTO: string;
+  SUBGRUPO_GER_REND: string;
+  MACRO?: string | null;
+  RENDIMENTO_PCT: number;
+  SALDO_INICIAL: number;
+  PESO_PLANEJADO: number;
+  SALDO_RESIDUAL: number;
+  MOTIVO_RESIDUAL: string;
+  PREVISAO_CONCLUSAO?: string | null;
+  FORA_PRAZO?: boolean;
+  PRIORIDADE: number;
+}
+
+export interface AutomaticPlanningPreview {
+  OPERACAO_ID: string;
+  ITENS: AutomaticPlanningPreviewItem[];
+  RESIDUOS: Array<{
+    SEQCONTRATO: number;
+    NROCONTRATO: string;
+    SEQPRODUTO: number;
+    DESCRICAO_PRODUTO: string;
+    SUBGRUPO_GER_REND: string;
+    SALDO_RESIDUAL: number;
+    MOTIVO: string;
+  }>;
+  QUANTIDADE_CONTRATOS: number;
+  QUANTIDADE_PRODUTOS: number;
+  PESO_TOTAL: number;
+}
+
+let weeklyPlanningPanelCache: WeeklyPlanningPanel | null = null;
+let weeklyPlanningPanelCacheKey: string | null = null;
+let weeklyPlanningPanelPromise: Promise<WeeklyPlanningPanel> | null = null;
+
+const clearWeeklyPlanningCache = () => {
+  weeklyPlanningPanelCache = null;
+  weeklyPlanningPanelCacheKey = null;
+  weeklyPlanningPanelPromise = null;
+};
+
 const parseResponse = async <T>(response: Response): Promise<T> => {
   const data = await response.json().catch(() => ({}));
   if (response.status === 401) window.dispatchEvent(new Event("sessao-expirada"));
@@ -166,11 +259,14 @@ const parseResponse = async <T>(response: Response): Promise<T> => {
   return data as T;
 };
 
-const request = async <T>(path: string, init?: RequestInit) =>
-  parseResponse<T>(await fetch(getBackendUrl(path), {
+const request = async <T>(path: string, init?: RequestInit) => {
+  const result = await parseResponse<T>(await fetch(getBackendUrl(path), {
     ...init,
     headers: getAuthHeaders(Boolean(init?.body)),
   }));
+  if (init?.method && init.method.toUpperCase() !== "GET") clearWeeklyPlanningCache();
+  return result;
+};
 
 const distributionBody = (payload: DistributionPayload) => ({
   pecas_seg: payload.PECAS_SEG,
@@ -189,6 +285,8 @@ const company = () => {
   return Number.isFinite(stored) && stored > 0 ? stored : 1;
 };
 
+const panelCacheKey = () => `${localStorage.getItem("jwt_token") || ""}:${company()}`;
+
 const weekBody = (payload: WeekPayload) => ({
   ...payload,
   nroempresa: payload.nroempresa || company(),
@@ -198,7 +296,29 @@ const weekBody = (payload: WeekPayload) => ({
 });
 
 export const weeklyPlanningApi = {
-  getPanel: () => request<WeeklyPlanningPanel>(`/planejamento-semanal/painel?nroempresa=${company()}`),
+  getCachedPanel: () => weeklyPlanningPanelCacheKey === panelCacheKey() ? weeklyPlanningPanelCache : null,
+  invalidatePanel: clearWeeklyPlanningCache,
+  getPanel: (forceNetwork = false) => {
+    const key = panelCacheKey();
+    if (!forceNetwork && weeklyPlanningPanelCache && weeklyPlanningPanelCacheKey === key) {
+      return Promise.resolve(weeklyPlanningPanelCache);
+    }
+    if (!forceNetwork && weeklyPlanningPanelPromise && weeklyPlanningPanelCacheKey === key) {
+      return weeklyPlanningPanelPromise;
+    }
+    weeklyPlanningPanelCacheKey = key;
+    const promise = request<WeeklyPlanningPanel>(`/planejamento-semanal/painel?nroempresa=${company()}`)
+      .then((panel) => {
+        weeklyPlanningPanelCache = panel;
+        weeklyPlanningPanelCacheKey = key;
+        return panel;
+      })
+      .finally(() => {
+        if (weeklyPlanningPanelPromise === promise) weeklyPlanningPanelPromise = null;
+      });
+    weeklyPlanningPanelPromise = promise;
+    return promise;
+  },
   createWeek: (payload: WeekPayload) => request<{ success: boolean; id_semana: number; message: string }>(
     "/planejamento-semanal/semanas",
     { method: "POST", body: JSON.stringify(weekBody(payload)) },
@@ -207,16 +327,43 @@ export const weeklyPlanningApi = {
     `/planejamento-semanal/semanas/${id}`,
     { method: "PUT", body: JSON.stringify(weekBody(payload)) },
   ),
-  addItem: (weekId: number, contractId: number, productId: number, pesoPlanejado: number, distribution: DistributionPayload) => request<{ success: boolean; id_item: number; message: string }>(
+  saveSimulations: (weekId: number, simulations: DailySimulationPayload[]) => request<{ success: boolean; message: string; quantidade_dias: number }>(
+    `/planejamento-semanal/semanas/${weekId}/simulacoes`,
+    { method: "PUT", body: JSON.stringify({ simulacoes: simulations, substituir_todas: true }) },
+  ),
+  addItem: (weekId: number, contractId: number | null, productId: number | null, pesoPlanejado: number, distribution: DistributionPayload, destination: "CONTRATO" | "MI" | "SV" = "CONTRATO", subgroup?: string) => request<{ success: boolean; id_item: number; message: string }>(
     `/planejamento-semanal/semanas/${weekId}/itens`,
-    { method: "POST", body: JSON.stringify({ seqcontrato: contractId, seqproduto: productId, peso_planejado: pesoPlanejado, ...distributionBody(distribution) }) },
+    { method: "POST", body: JSON.stringify({ destino_tipo: destination, seqcontrato: contractId, seqproduto: productId, subgrupo_ger_rend: subgroup, peso_planejado: pesoPlanejado, ...distributionBody(distribution) }) },
+  ),
+  previewAutomatic: (weekId: number, payload: { subgrupo_ger_rend: string; data_inicio: string; seqcontratos: number[]; continuar_proximos_dias: boolean; incluir_outros_subgrupos: boolean }) => request<AutomaticPlanningPreview>(
+    `/planejamento-semanal/semanas/${weekId}/previa-automatica`,
+    { method: "POST", body: JSON.stringify(payload) },
+  ),
+  confirmAutomatic: (weekId: number, preview: AutomaticPlanningPreview) => request<{ success: boolean; operacao_id: string; quantidade_itens: number; message: string }>(
+    `/planejamento-semanal/semanas/${weekId}/confirmar-previa`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        operacao_id: preview.OPERACAO_ID,
+        itens: preview.ITENS.map((item) => ({
+          destino_tipo: "CONTRATO",
+          seqcontrato: item.SEQCONTRATO,
+          seqproduto: item.SEQPRODUTO,
+          peso_planejado: item.PESO_PLANEJADO,
+          pecas_seg: item.PECAS_SEG, pecas_ter: item.PECAS_TER,
+          pecas_qua: item.PECAS_QUA, pecas_qui: item.PECAS_QUI,
+          pecas_sex: item.PECAS_SEX, pecas_sab: item.PECAS_SAB,
+          pecas_dom: item.PECAS_DOM,
+        })),
+      }),
+    },
   ),
   updateItem: (id: number, payload: DistributionPayload) => request<{ success: boolean; message: string }>(
     `/planejamento-semanal/itens/${id}`,
     { method: "PUT", body: JSON.stringify(distributionBody(payload)) },
   ),
-  deleteItem: (id: number) => request<{ success: boolean; message: string }>(
-    `/planejamento-semanal/itens/${id}`,
+  deleteItem: (id: number, deleteOperation = false) => request<{ success: boolean; message: string }>(
+    `/planejamento-semanal/itens/${id}?excluir_operacao=${deleteOperation}`,
     { method: "DELETE" },
   ),
   saveProducts: (seqprodutos: number[]) => request<{ success: boolean; message: string }>(

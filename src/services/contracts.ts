@@ -215,6 +215,17 @@ export interface SpreadsheetImportResult {
   DATAS: Array<{ NROCONTRATO: string; SEQCONTRATO?: number; DATA_ATUAL?: string | null; DATA_IMPORTADA?: string | null; SITUACAO: string }>;
 }
 
+let contractsPanelCache: ContractsPanelResponse | null = null;
+let contractsPanelCacheToken: string | null = null;
+let contractsPanelPromise: Promise<ContractsPanelResponse> | null = null;
+
+const currentToken = () => localStorage.getItem("jwt_token");
+const clearPanelCache = () => {
+  contractsPanelCache = null;
+  contractsPanelCacheToken = null;
+  contractsPanelPromise = null;
+};
+
 const parseResponse = async <T>(response: Response): Promise<T> => {
   const data = await response.json().catch(() => ({}));
   if (response.status === 401) window.dispatchEvent(new Event("sessao-expirada"));
@@ -226,16 +237,39 @@ const parseResponse = async <T>(response: Response): Promise<T> => {
   return data as T;
 };
 
-const request = async <T>(path: string, init?: RequestInit) =>
-  parseResponse<T>(await fetch(getBackendUrl(path), { ...init, headers: getAuthHeaders(Boolean(init?.body)) }));
+const request = async <T>(path: string, init?: RequestInit) => {
+  const result = await parseResponse<T>(await fetch(getBackendUrl(path), { ...init, headers: getAuthHeaders(Boolean(init?.body)) }));
+  if (init?.method && init.method.toUpperCase() !== "GET") clearPanelCache();
+  return result;
+};
 
 export const contractsApi = {
-  getPanel: (refreshStock = false, recalculate = false) => {
+  getCachedPanel: () => contractsPanelCacheToken === currentToken() ? contractsPanelCache : null,
+  invalidatePanel: clearPanelCache,
+  getPanel: (refreshStock = false, recalculate = false, forceNetwork = false) => {
+    const token = currentToken();
+    if (!forceNetwork && !refreshStock && !recalculate && contractsPanelCache && contractsPanelCacheToken === token) {
+      return Promise.resolve(contractsPanelCache);
+    }
+    if (!forceNetwork && !refreshStock && !recalculate && contractsPanelPromise && contractsPanelCacheToken === token) {
+      return contractsPanelPromise;
+    }
     const query = new URLSearchParams();
     if (refreshStock) query.set("atualizar", "true");
     if (recalculate) query.set("recalcular", "true");
     const suffix = query.toString();
-    return request<ContractsPanelResponse>(`/contratos/painel${suffix ? `?${suffix}` : ""}`);
+    contractsPanelCacheToken = token;
+    const promise = request<ContractsPanelResponse>(`/contratos/painel${suffix ? `?${suffix}` : ""}`)
+      .then((panel) => {
+        contractsPanelCache = panel;
+        contractsPanelCacheToken = token;
+        return panel;
+      })
+      .finally(() => {
+        if (contractsPanelPromise === promise) contractsPanelPromise = null;
+      });
+    contractsPanelPromise = promise;
+    return promise;
   },
   saveConfig: (payload: ContractConfigPayload) => request<{ success: boolean; message: string }>("/contratos/configuracao", { method: "PUT", body: JSON.stringify(payload) }),
   savePcpConfig: (payload: PcpConfig) => request<{ success: boolean; message: string }>("/contratos/pcp/configuracao", {
@@ -256,7 +290,9 @@ export const contractsApi = {
     const headers = getAuthHeaders(false) as Record<string, string>;
     headers["Content-Type"] = "application/octet-stream";
     headers["X-Filename"] = encodeURIComponent(file.name);
-    return parseResponse<SpreadsheetImportResult>(await fetch(getBackendUrl(`/contratos/importacao/planilha?aplicar=${apply}`), { method: "POST", headers, body: file }));
+    const result = await parseResponse<SpreadsheetImportResult>(await fetch(getBackendUrl(`/contratos/importacao/planilha?aplicar=${apply}`), { method: "POST", headers, body: file }));
+    if (apply) clearPanelCache();
+    return result;
   },
   setDisregarded: (payload: { seqcontrato: number; desconsiderado: boolean; observacao?: string | null; versao: number | null }) => request<{ success: boolean; message: string }>("/contratos/desconsiderar", { method: "PUT", body: JSON.stringify(payload) }),
   saveReservation: (payload: { seqcontrato: number; seqproduto: number; peso_reservado: number; versao: number | null }) => request<{ success: boolean; message: string }>("/contratos/reserva", { method: "PUT", body: JSON.stringify(payload) }),
