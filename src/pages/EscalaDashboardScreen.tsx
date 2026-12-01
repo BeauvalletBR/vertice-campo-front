@@ -68,6 +68,9 @@ const percentFormat = new Intl.NumberFormat("pt-BR", {
   maximumFractionDigits: 1,
 });
 
+const DASHBOARD_PDF_WIDTH = 1920;
+const DASHBOARD_PDF_SCALE = 2;
+
 const MONTH_OPTIONS = [
   { value: "01", label: "Janeiro" },
   { value: "02", label: "Fevereiro" },
@@ -354,7 +357,7 @@ function MetricCard({
   secondary?: string;
 }) {
   return (
-    <Card className="w-[240px] min-w-0 shrink-0 snap-start overflow-hidden rounded-2xl border border-[#D6E1EB] bg-white shadow-[0_6px_20px_rgba(23,61,110,0.06)] sm:w-full">
+    <Card data-dashboard-pdf-metric className="w-[240px] min-w-0 shrink-0 snap-start overflow-hidden rounded-2xl border border-[#D6E1EB] bg-white shadow-[0_6px_20px_rgba(23,61,110,0.06)] sm:w-full">
       <div className={`h-1.5 ${accentClass}`} />
       <CardContent className="p-3 sm:p-3.5 xl:p-2.5 2xl:p-3.5">
         <div className="flex min-w-0 items-center gap-2">
@@ -364,22 +367,25 @@ function MetricCard({
             {icon}
           </div>
           <p
+            data-dashboard-pdf-metric-title
             className="min-w-0 flex-1 truncate whitespace-nowrap text-[9px] font-extrabold uppercase tracking-[0.04em] text-[#60758A] 2xl:text-[10px]"
             title={title}
           >
             {title}
           </p>
         </div>
-        <div className="mt-2 flex min-w-0 items-baseline gap-1 overflow-hidden">
+        <div data-dashboard-pdf-metric-values className="mt-2 flex min-w-0 flex-wrap items-baseline gap-1 overflow-visible">
           <p
-            className="shrink-0 whitespace-nowrap text-[26px] font-black leading-none text-[#173D6E] xl:text-[clamp(14px,1.35vw,23px)] 2xl:text-[24px]"
+            data-dashboard-pdf-metric-value
+            className="min-w-0 max-w-full whitespace-nowrap text-[26px] font-black leading-none text-[#173D6E] xl:text-[clamp(14px,1.35vw,23px)] 2xl:text-[24px]"
             title={value}
           >
             {value}
           </p>
           {secondary && (
             <span
-              className="inline-flex min-w-0 max-w-[48%] shrink truncate whitespace-nowrap rounded-full border border-[#D6E3EF] bg-[#F3F8FC] px-1.5 py-0.5 text-[9px] font-extrabold text-[#5A728A] 2xl:px-2 2xl:text-[10px]"
+              data-dashboard-pdf-metric-secondary
+              className="inline-flex min-w-0 max-w-full shrink truncate whitespace-nowrap rounded-full border border-[#D6E3EF] bg-[#F3F8FC] px-1.5 py-0.5 text-[9px] font-extrabold text-[#5A728A] 2xl:px-2 2xl:text-[10px]"
               title={secondary}
             >
               {secondary}
@@ -606,8 +612,8 @@ export default function EscalaDashboardScreen() {
         import("html2canvas"),
         import("jspdf"),
       ]);
-      const captureWidth = Math.max(report.scrollWidth, 1480);
-      const captureScale = Math.min(3, Math.max(2.25, window.devicePixelRatio * 1.5));
+      const captureWidth = DASHBOARD_PDF_WIDTH;
+      const captureScale = DASHBOARD_PDF_SCALE;
       const captureSection = (section: "overview" | "buyers") =>
         html2canvas(report, {
           scale: captureScale,
@@ -621,7 +627,19 @@ export default function EscalaDashboardScreen() {
             if (clonedReport) {
               clonedReport.style.width = `${captureWidth}px`;
               clonedReport.style.maxWidth = "none";
+              clonedReport.style.boxSizing = "border-box";
+              clonedReport.style.margin = "0";
+              const clonedContainer = clonedReport.parentElement;
+              if (clonedContainer) {
+                clonedContainer.style.width = `${captureWidth}px`;
+                clonedContainer.style.maxWidth = "none";
+                clonedContainer.style.padding = "0";
+                clonedContainer.style.margin = "0";
+              }
             }
+            clonedDocument.documentElement.style.width = `${captureWidth}px`;
+            clonedDocument.body.style.width = `${captureWidth}px`;
+            clonedDocument.body.style.minWidth = `${captureWidth}px`;
             clonedDocument
               .querySelectorAll<HTMLElement>("[data-dashboard-pdf-section]")
               .forEach((element) => {
@@ -633,6 +651,73 @@ export default function EscalaDashboardScreen() {
               .querySelectorAll<HTMLElement>(".overflow-x-auto")
               .forEach((element) => {
                 element.style.overflow = "visible";
+              });
+            clonedDocument
+              .querySelectorAll<HTMLElement>(".truncate")
+              .forEach((element) => {
+                element.style.overflow = "visible";
+                element.style.textOverflow = "clip";
+              });
+            clonedDocument
+              .querySelectorAll<HTMLElement>("[data-dashboard-pdf-metrics]")
+              .forEach((element) => {
+                element.style.display = "grid";
+                element.style.gridTemplateColumns = "repeat(8, minmax(0, 1fr))";
+                element.style.gap = "12px";
+                element.style.width = "100%";
+                element.style.margin = "0";
+                element.style.padding = "0";
+                element.style.overflow = "visible";
+              });
+            clonedDocument
+              .querySelectorAll<HTMLElement>("[data-dashboard-pdf-metric]")
+              .forEach((element) => {
+                element.style.width = "100%";
+                element.style.minWidth = "0";
+                element.style.minHeight = "112px";
+              });
+            clonedDocument
+              .querySelectorAll<HTMLElement>("[data-dashboard-pdf-metric-title]")
+              .forEach((element) => {
+                element.style.fontSize = "10px";
+                element.style.lineHeight = "15px";
+                element.style.overflow = "visible";
+                element.style.textOverflow = "clip";
+              });
+            clonedDocument
+              .querySelectorAll<HTMLElement>("[data-dashboard-pdf-metric-values]")
+              .forEach((element) => {
+                element.style.display = "flex";
+                element.style.flexWrap = "wrap";
+                element.style.overflow = "visible";
+                element.style.rowGap = "4px";
+              });
+            clonedDocument
+              .querySelectorAll<HTMLElement>("[data-dashboard-pdf-metric-value]")
+              .forEach((element) => {
+                element.style.fontSize = "22px";
+                element.style.lineHeight = "28px";
+                element.style.flexShrink = "1";
+              });
+            clonedDocument
+              .querySelectorAll<HTMLElement>("[data-dashboard-pdf-metric-secondary]")
+              .forEach((element) => {
+                element.style.maxWidth = "100%";
+                element.style.lineHeight = "14px";
+                element.style.overflow = "visible";
+                element.style.textOverflow = "clip";
+              });
+            clonedDocument
+              .querySelectorAll<HTMLElement>("[data-dashboard-pdf-buyer-row]")
+              .forEach((element) => {
+                element.style.height = "46px";
+              });
+            clonedDocument
+              .querySelectorAll<HTMLElement>("[data-dashboard-pdf-buyer-name]")
+              .forEach((element) => {
+                element.style.lineHeight = "20px";
+                element.style.overflow = "visible";
+                element.style.textOverflow = "clip";
               });
           },
         });
@@ -803,7 +888,7 @@ export default function EscalaDashboardScreen() {
           </Card>
         ) : (
           <>
-            <div data-dashboard-pdf-section="overview" className="-mx-3 flex snap-x snap-mandatory gap-3 overflow-x-auto px-3 pb-2 sm:mx-0 sm:grid sm:grid-cols-2 sm:px-0 lg:grid-cols-4 xl:grid-cols-8">
+            <div data-dashboard-pdf-section="overview" data-dashboard-pdf-metrics className="-mx-3 flex snap-x snap-mandatory gap-3 overflow-x-auto px-3 pb-2 sm:mx-0 sm:grid sm:grid-cols-2 sm:px-0 lg:grid-cols-4 xl:grid-cols-8">
               {cards.map((card) => (
                 <MetricCard key={card.title} {...card} />
               ))}
@@ -994,12 +1079,13 @@ export default function EscalaDashboardScreen() {
                       displayBuyerAggregates.map((buyer) => (
                         <tr
                           key={`${buyer.code ?? "SEM"}-${buyer.buyer}`}
+                          data-dashboard-pdf-buyer-row
                           className="border-b border-[#EDF2F7] last:border-b-0"
                         >
                           <td className="border-r border-[#EDF2F7] px-2 py-3 font-extrabold text-[#173D6E] sm:px-4">
                             <div className="flex min-w-0 items-center gap-2">
                               <UserRound className="h-4 w-4 text-[#1B58A0]" />
-                              <span className="truncate" title={buyer.buyer}>
+                              <span data-dashboard-pdf-buyer-name className="truncate" title={buyer.buyer}>
                                 {buyer.buyer}
                               </span>
                             </div>
