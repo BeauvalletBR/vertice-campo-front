@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { CalendarDays, CheckCircle2, ClipboardCopy, Download, FileText, Loader2, ScanSearch, Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, CalendarDays, CheckCircle2, ClipboardCopy, Download, FileText, Loader2, ScanSearch, Search, X } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,23 @@ import {
 } from "@/services/projecao-pecas";
 
 const STORAGE_KEY = "vertice:projecao-pecas:consulta";
+
+type ColunaOrdenacao = "data_abate" | "animal" | "ordem" | "lote" | "data" | "acabamento" | "classe" | "conformacao" | "lesoes";
+type DirecaoOrdenacao = "asc" | "desc";
+
+const COLUNAS_TABELA: { titulo: string; coluna: ColunaOrdenacao; centralizado?: boolean }[] = [
+  { titulo: "Data de abate", coluna: "data_abate" },
+  { titulo: "Sequencial", coluna: "animal" },
+  { titulo: "Ordem", coluna: "ordem" },
+  { titulo: "Lote", coluna: "lote" },
+  { titulo: "Data da avaliação", coluna: "data" },
+  { titulo: "Acabamento", coluna: "acabamento" },
+  { titulo: "Classe", coluna: "classe" },
+  { titulo: "Conformação", coluna: "conformacao" },
+  { titulo: "Lesões", coluna: "lesoes", centralizado: true },
+];
+
+const comparadorNatural = new Intl.Collator("pt-BR", { numeric: true, sensitivity: "base" });
 
 const dataLocalHoje = () => {
   const agora = new Date();
@@ -75,6 +92,17 @@ const formatarData = (valor?: string | null) => {
 };
 const chaveAnimal = (animal: ProjecaoPecasAnimal, indice: number) => `${texto(animal.data_abate)}:${texto(animal.lote)}:${texto(animal.animal)}:${texto(animal.data)}:${indice}`;
 const chavePeriodo = (nroordem: number, data: string) => `${nroordem}|${data.slice(0, 10)}`;
+const valorOrdenacao = (animal: ProjecaoPecasAnimal, coluna: ColunaOrdenacao): string | number => {
+  if (coluna === "animal") return Number(animal.animal) || texto(animal.animal);
+  if (coluna === "ordem") return [...(animal.ordens_candidatas || [])].sort((a, b) => a - b)[0] || 0;
+  if (coluna === "lesoes") return animal.lesoes?.length || 0;
+  if (coluna === "data") {
+    const correspondencia = texto(animal.data).match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}))?/);
+    if (correspondencia) return new Date(Number(correspondencia[3]), Number(correspondencia[2]) - 1, Number(correspondencia[1]), Number(correspondencia[4] || 0), Number(correspondencia[5] || 0)).getTime();
+  }
+  if (coluna === "lote" && texto(animal.lote) && Number.isFinite(Number(animal.lote))) return Number(animal.lote);
+  return texto(animal[coluna as keyof ProjecaoPecasAnimal]);
+};
 const corClasse = (classe?: string | null) => {
   const valor = texto(classe).toUpperCase();
   if (valor.includes("AUSENTE")) return "border-[#C87279] bg-[#FCEEEF] text-[#8A2E38]";
@@ -101,6 +129,8 @@ export default function ProjecaoPecasConsulta() {
   const [selecionados, setSelecionados] = useState<string[]>([]);
   const [carregando, setCarregando] = useState(false);
   const [gerandoPdf, setGerandoPdf] = useState(false);
+  const [colunaOrdenacao, setColunaOrdenacao] = useState<ColunaOrdenacao>("data_abate");
+  const [direcaoOrdenacao, setDirecaoOrdenacao] = useState<DirecaoOrdenacao>("asc");
 
   const sequenciais = useMemo(() => extrairSequenciais(sequenciaisTexto), [sequenciaisTexto]);
   const animaisComChave = useMemo(() => (resultado?.animais || []).map((animal, indice) => ({ animal, chave: chaveAnimal(animal, indice) })), [resultado]);
@@ -122,6 +152,22 @@ export default function ProjecaoPecasConsulta() {
       return [animal.animal, animal.lote, animal.data, animal.data_abate, animal.acabamento, animal.classe, animal.sexo, animal.sigla_sexo, animal.raca, animal.sigla_raca, animal.denticao, animal.brinco, animal.conformacao, ...(animal.ordens_candidatas || [])].some((valor) => texto(valor).toLocaleLowerCase("pt-BR").includes(termo));
     });
   }, [animaisDasOrdens, classe, pesquisa]);
+  const filtradosOrdenados = useMemo(() => filtrados
+    .map((item, indice) => ({ ...item, indiceOriginal: indice }))
+    .sort((primeiro, segundo) => {
+      const valorVisivel = (animal: ProjecaoPecasAnimal) => colunaOrdenacao === "ordem" && modo === "DESOSSA"
+        ? [...(animal.ordens_candidatas || [])].filter((ordem) => periodosSelecionados.includes(chavePeriodo(ordem, texto(animal.data_abate)))).sort((a, b) => a - b)[0] || 0
+        : valorOrdenacao(animal, colunaOrdenacao);
+      const valorPrimeiro = valorVisivel(primeiro.animal);
+      const valorSegundo = valorVisivel(segundo.animal);
+      const comparacao = typeof valorPrimeiro === "number" && typeof valorSegundo === "number"
+        ? valorPrimeiro - valorSegundo
+        : comparadorNatural.compare(texto(valorPrimeiro), texto(valorSegundo));
+      return comparacao
+        ? comparacao * (direcaoOrdenacao === "asc" ? 1 : -1)
+        : primeiro.indiceOriginal - segundo.indiceOriginal;
+    })
+    .map(({ animal, chave }) => ({ animal, chave })), [colunaOrdenacao, direcaoOrdenacao, filtrados, modo, periodosSelecionados]);
   const ordensSelecionadasDetalhes = useMemo(() => (rastreioDesossa?.ORDENS || []).filter((ordem) => ordensSelecionadas.includes(ordem.NROORDEM)), [ordensSelecionadas, rastreioDesossa]);
   const ordensDosPeriodos = useMemo(() => ordensSelecionadasDetalhes.filter((ordem) => ordem.DATAS_ABATE.some((data) => periodosSelecionados.includes(chavePeriodo(ordem.NROORDEM, data)))), [ordensSelecionadasDetalhes, periodosSelecionados]);
   const resumoOrdensDatas = useMemo(() => ordensSelecionadasDetalhes.flatMap((ordem) => ordem.DATAS_ABATE.map((data) => {
@@ -178,12 +224,16 @@ export default function ProjecaoPecasConsulta() {
     setPeriodosSelecionados(todosPeriodosSelecionados ? [] : chavesPeriodos);
     setSelecionados([]);
   };
-  const chavesVisiveis = filtrados.map((item) => item.chave);
+  const alternarOrdenacao = (coluna: ColunaOrdenacao) => {
+    if (colunaOrdenacao === coluna) setDirecaoOrdenacao((atual) => atual === "asc" ? "desc" : "asc");
+    else { setColunaOrdenacao(coluna); setDirecaoOrdenacao("asc"); }
+  };
+  const chavesVisiveis = filtradosOrdenados.map((item) => item.chave);
   const todosVisiveisSelecionados = chavesVisiveis.length > 0 && chavesVisiveis.every((chave) => selecionados.includes(chave));
   const alternarTodosVisiveis = () => setSelecionados((atuais) => todosVisiveisSelecionados ? atuais.filter((chave) => !chavesVisiveis.includes(chave)) : [...new Set([...atuais, ...chavesVisiveis])]);
   const linhasParaAcao = () => {
-    const marcados = animaisComChave.filter((item) => selecionados.includes(item.chave));
-    return marcados.length ? marcados : filtrados;
+    const marcados = filtradosOrdenados.filter((item) => selecionados.includes(item.chave));
+    return marcados.length ? marcados : filtradosOrdenados;
   };
   const copiarJson = async () => {
     const linhas = linhasParaAcao().map(({ animal }) => animal); if (!linhas.length) return;
@@ -243,7 +293,7 @@ export default function ProjecaoPecasConsulta() {
       <Card className="border-[#B8CCDC] bg-white shadow-sm"><CardContent className="flex flex-wrap gap-2 p-4">{resumoClasses.map((item) => <button key={item.nome} type="button" onClick={() => setClasse(classe === item.nome ? "" : item.nome)} className={`rounded-lg border px-3 py-2 text-left transition ${corClasse(item.nome)} ${classe === item.nome ? "ring-2 ring-[#173D6E] ring-offset-2" : "hover:-translate-y-0.5"}`}><span className="block text-xs font-black">{item.nome}</span><span className="text-[10px] font-bold opacity-75">{item.quantidade} animal(is)</span></button>)}{!resumoClasses.length && <p className="text-sm font-bold text-[#667B90]">Nenhuma classificação disponível para as ordens selecionadas.</p>}</CardContent></Card>
 
       <Card className="overflow-hidden border-[#B8CCDC] bg-white shadow-sm"><div className="flex flex-col gap-3 border-b border-[#D5E0E9] p-4 xl:flex-row xl:items-end xl:justify-between"><div className="grid flex-1 gap-3 sm:grid-cols-[minmax(260px,1fr)_220px]"><label className="space-y-1.5"><span className="text-[10px] font-black uppercase tracking-[0.1em] text-[#526A80]">Pesquisar no resultado</span><div className="relative"><Search className="absolute left-3 top-2.5 h-4 w-4 text-[#607A96]" /><Input value={pesquisa} onChange={(event) => setPesquisa(event.target.value)} placeholder="Sequencial, lote, classe, ordem..." className="border-[#B8CCDC] pl-9" /></div></label><label className="space-y-1.5"><span className="text-[10px] font-black uppercase tracking-[0.1em] text-[#526A80]">Classificação</span><select value={classe} onChange={(event) => setClasse(event.target.value)} className="h-10 w-full rounded-md border border-[#B8CCDC] bg-white px-3 text-sm font-bold text-[#173D6E]"><option value="">Todas as classes</option>{classes.map((item) => <option key={item} value={item}>{item}</option>)}</select></label></div><div className="flex flex-wrap gap-2"><Button type="button" variant="outline" onClick={copiarJson} disabled={!filtrados.length} className="border-[#B8CCDC] font-bold"><ClipboardCopy className="mr-2 h-4 w-4" />Copiar JSON</Button><Button type="button" variant="outline" onClick={exportarCsv} disabled={!filtrados.length} className="border-[#B8CCDC] font-bold"><Download className="mr-2 h-4 w-4" />CSV</Button><Button type="button" onClick={() => void exportarPdf()} disabled={!filtrados.length || gerandoPdf} className="bg-[#173D6E] font-black hover:bg-[#102F53]">{gerandoPdf ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileText className="mr-2 h-4 w-4" />}{gerandoPdf ? "Gerando..." : "Relatório PDF"}</Button></div></div>
-        <div className="max-h-[64vh] overflow-auto"><table className="w-full min-w-[1180px] border-collapse text-left text-sm leading-relaxed"><thead className="sticky top-0 z-10 bg-[#173D6E] text-white shadow-sm"><tr className="text-xs font-black uppercase tracking-[0.055em]"><th className="w-14 px-4 py-4 text-center"><input type="checkbox" checked={todosVisiveisSelecionados} onChange={alternarTodosVisiveis} aria-label="Selecionar linhas visíveis" className="h-4 w-4 accent-[#173D6E]" /></th><th className="px-4 py-4">Data de abate</th><th className="px-4 py-4">Sequencial</th><th className="px-4 py-4">Ordem</th><th className="px-4 py-4">Lote</th><th className="px-4 py-4">Data da avaliação</th><th className="px-4 py-4">Acabamento</th><th className="px-4 py-4">Classe</th><th className="px-4 py-4">Conformação</th><th className="px-4 py-4 text-center">Lesões</th></tr></thead><tbody>{filtrados.map(({ animal, chave }) => { const marcado = selecionados.includes(chave); const ordensDoAnimal = animal.ordens_candidatas?.filter((ordem) => modo !== "DESOSSA" || periodosSelecionados.includes(chavePeriodo(ordem, texto(animal.data_abate)))) || []; return <tr key={chave} className={`border-t border-[#D9E3EA] transition ${marcado ? "bg-[#E6EEF5]" : "hover:bg-[#F1F6FA]"}`}><td className="px-4 py-4 text-center"><input type="checkbox" checked={marcado} onChange={() => setSelecionados((atuais) => atuais.includes(chave) ? atuais.filter((item) => item !== chave) : [...atuais, chave])} aria-label={`Selecionar animal ${texto(animal.animal)}`} className="h-4 w-4 accent-[#173D6E]" /></td><td className="whitespace-nowrap px-4 py-4 font-black tracking-wide text-[#315F88]">{formatarData(animal.data_abate)}</td><td className="px-4 py-4 text-base font-black tracking-wide text-[#123F70]">{texto(animal.animal) || "-"}</td><td className="px-4 py-4 font-black tracking-wide text-[#173D6E]">{ordensDoAnimal.length ? ordensDoAnimal.join(", ") : "-"}</td><td className="px-4 py-4 font-black text-[#526A80]">{texto(animal.lote) || "-"}</td><td className="whitespace-nowrap px-4 py-4 font-semibold text-[#304D68]">{texto(animal.data) || "-"}</td><td className="px-4 py-4"><span className="inline-flex min-w-12 justify-center rounded-md bg-[#245A86] px-3 py-1.5 text-sm font-black text-white">{texto(animal.acabamento) || "-"}</span></td><td className="px-4 py-4"><span className={`inline-flex rounded-md border px-3 py-1.5 font-black ${corClasse(animal.classe)}`}>{texto(animal.classe) || "Sem classificação"}</span></td><td className="px-4 py-4 font-bold text-[#304D68]">{texto(animal.conformacao) || "-"}</td><td className="px-4 py-4 text-center font-black text-[#304D68]">{animal.lesoes?.length || 0}</td></tr>; })}{!filtrados.length && <tr><td colSpan={10} className="px-4 py-14 text-center font-bold text-[#667B90]">Nenhum animal corresponde aos períodos e filtros selecionados.</td></tr>}</tbody></table></div><div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#D5E0E9] bg-[#EDF3F7] px-4 py-3 text-xs font-bold text-[#526A80]"><span>{filtrados.length} de {animaisDasOrdens.length} registro(s) visível(is)</span><span>{selecionados.length ? `${selecionados.length} selecionado(s); as exportações usarão somente estes.` : "Sem seleção; as exportações usarão todas as linhas filtradas."}</span></div>
+        <div className="max-h-[64vh] overflow-auto"><table className="w-full min-w-[1180px] border-collapse text-left text-sm leading-relaxed"><thead className="sticky top-0 z-10 bg-[#173D6E] text-white shadow-sm"><tr className="text-xs font-black uppercase tracking-[0.055em]"><th className="w-14 px-4 py-4 text-center"><input type="checkbox" checked={todosVisiveisSelecionados} onChange={alternarTodosVisiveis} aria-label="Selecionar linhas visíveis" className="h-4 w-4 accent-[#173D6E]" /></th>{COLUNAS_TABELA.map((item) => <CabecalhoOrdenavel key={item.coluna} {...item} colunaOrdenacao={colunaOrdenacao} direcaoOrdenacao={direcaoOrdenacao} onOrdenar={alternarOrdenacao} />)}</tr></thead><tbody>{filtradosOrdenados.map(({ animal, chave }) => { const marcado = selecionados.includes(chave); const ordensDoAnimal = animal.ordens_candidatas?.filter((ordem) => modo !== "DESOSSA" || periodosSelecionados.includes(chavePeriodo(ordem, texto(animal.data_abate)))) || []; return <tr key={chave} className={`border-t border-[#D9E3EA] transition ${marcado ? "bg-[#E6EEF5]" : "hover:bg-[#F1F6FA]"}`}><td className="px-4 py-4 text-center"><input type="checkbox" checked={marcado} onChange={() => setSelecionados((atuais) => atuais.includes(chave) ? atuais.filter((item) => item !== chave) : [...atuais, chave])} aria-label={`Selecionar animal ${texto(animal.animal)}`} className="h-4 w-4 accent-[#173D6E]" /></td><td className="whitespace-nowrap px-4 py-4 font-black tracking-wide text-[#315F88]">{formatarData(animal.data_abate)}</td><td className="px-4 py-4 text-base font-black tracking-wide text-[#123F70]">{texto(animal.animal) || "-"}</td><td className="px-4 py-4 font-black tracking-wide text-[#173D6E]">{ordensDoAnimal.length ? ordensDoAnimal.join(", ") : "-"}</td><td className="px-4 py-4 font-black text-[#526A80]">{texto(animal.lote) || "-"}</td><td className="whitespace-nowrap px-4 py-4 font-semibold text-[#304D68]">{texto(animal.data) || "-"}</td><td className="px-4 py-4"><span className="inline-flex min-w-12 justify-center rounded-md bg-[#245A86] px-3 py-1.5 text-sm font-black text-white">{texto(animal.acabamento) || "-"}</span></td><td className="px-4 py-4"><span className={`inline-flex rounded-md border px-3 py-1.5 font-black ${corClasse(animal.classe)}`}>{texto(animal.classe) || "Sem classificação"}</span></td><td className="px-4 py-4 font-bold text-[#304D68]">{texto(animal.conformacao) || "-"}</td><td className="px-4 py-4 text-center font-black text-[#304D68]">{animal.lesoes?.length || 0}</td></tr>; })}{!filtrados.length && <tr><td colSpan={10} className="px-4 py-14 text-center font-bold text-[#667B90]">Nenhum animal corresponde aos períodos e filtros selecionados.</td></tr>}</tbody></table></div><div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#D5E0E9] bg-[#EDF3F7] px-4 py-3 text-xs font-bold text-[#526A80]"><span>{filtrados.length} de {animaisDasOrdens.length} registro(s) visível(is)</span><span>{selecionados.length ? `${selecionados.length} selecionado(s); as exportações usarão somente estes.` : "Sem seleção; as exportações usarão todas as linhas filtradas."}</span></div>
       </Card>
     </section>}
   </div></div>;
@@ -251,6 +301,12 @@ export default function ProjecaoPecasConsulta() {
 
 function AcoesConsulta({ carregando, onLimpar, onConsultar, rotulo }: { carregando: boolean; onLimpar: () => void; onConsultar: () => void; rotulo: string }) {
   return <div className="flex gap-2"><Button type="button" variant="outline" onClick={onLimpar} className="border-[#B8CCDC] font-bold"><X className="mr-2 h-4 w-4" />Limpar</Button><Button type="button" onClick={onConsultar} disabled={carregando} className="min-w-40 bg-[#173D6E] font-black hover:bg-[#102F53]">{carregando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />}{carregando ? "Consultando..." : rotulo}</Button></div>;
+}
+
+function CabecalhoOrdenavel({ titulo, coluna, centralizado = false, colunaOrdenacao, direcaoOrdenacao, onOrdenar }: { titulo: string; coluna: ColunaOrdenacao; centralizado?: boolean; colunaOrdenacao: ColunaOrdenacao; direcaoOrdenacao: DirecaoOrdenacao; onOrdenar: (coluna: ColunaOrdenacao) => void }) {
+  const ativo = colunaOrdenacao === coluna;
+  const Icone = !ativo ? ArrowUpDown : direcaoOrdenacao === "asc" ? ArrowUp : ArrowDown;
+  return <th className="px-4 py-4" aria-sort={ativo ? (direcaoOrdenacao === "asc" ? "ascending" : "descending") : "none"}><button type="button" onClick={() => onOrdenar(coluna)} className={`flex w-full items-center gap-1.5 rounded px-1 py-0.5 transition hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 ${centralizado ? "justify-center" : "justify-start"}`} title={`Ordenar por ${titulo}`}><span>{titulo}</span><Icone className={`h-3.5 w-3.5 shrink-0 ${ativo ? "text-white" : "text-[#BFD0DF]"}`} /></button></th>;
 }
 
 function Indicador({ titulo, valor, destaque = false }: { titulo: string; valor: number; destaque?: boolean }) {
