@@ -404,24 +404,24 @@ export function AppSidebar() {
       icon: PackageSearch,
       items: [
         {
+          id: "projecao-pecas-projecao",
+          title: "Projeção",
+          url: "/projecao-pecas/projecao",
+          icon: TrendingUp,
+          access: APP_ROUTE_ACCESS.projecaoPecas,
+        },
+        {
           id: "projecao-pecas-inicio",
           title: "Realizado",
           url: "/projecao-pecas",
-          icon: PackageSearch,
+          icon: ScanSearch,
           access: APP_ROUTE_ACCESS.projecaoPecas,
         },
         {
           id: "projecao-pecas-consulta",
           title: "Consulta",
           url: "/projecao-pecas/consulta",
-          icon: ScanSearch,
-          access: APP_ROUTE_ACCESS.projecaoPecas,
-        },
-        {
-          id: "projecao-pecas-projecao",
-          title: "Projeção",
-          url: "/projecao-pecas/projecao",
-          icon: TrendingUp,
+          icon: PackageSearch,
           access: APP_ROUTE_ACCESS.projecaoPecas,
         },
         {
