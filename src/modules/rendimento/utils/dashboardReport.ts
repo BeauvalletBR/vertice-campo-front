@@ -153,8 +153,89 @@ export async function exportYieldGoalExcel(rows: YieldGoalExportRow[], totalPiec
   await downloadWorkbook(workbook, "comparativo-rendimento-meta.xlsx");
 }
 
-const rowKey = (row: TraceabilityMatrixRow, index: number) =>
-  `${index}|${row.kind}|${row.productId || ""}|${row.label}|${row.depth || 0}`;
+const normalizedRowLabel = (value: string) => value.trim().toLocaleUpperCase("pt-BR");
+
+const rowComparisonBaseKey = (row: TraceabilityMatrixRow) => row.comparisonKey
+  || `${row.kind}|${row.productId || normalizedRowLabel(row.label)}|${row.depth || 0}`;
+
+interface YieldComparisonLayoutRow {
+  key: string;
+  definition: TraceabilityMatrixRow;
+  rowsByRecord: Array<TraceabilityMatrixRow | undefined>;
+}
+
+export const buildYieldComparisonRowLayout = (
+  records: YieldComparisonExportRecord[],
+): YieldComparisonLayoutRow[] => {
+  const keyedRows = records.map((record) => {
+    const occurrences = new Map<string, number>();
+    return record.matrix.rows.map((row) => {
+      const baseKey = rowComparisonBaseKey(row);
+      const occurrence = occurrences.get(baseKey) || 0;
+      occurrences.set(baseKey, occurrence + 1);
+      return { key: `${baseKey}|${occurrence}`, row };
+    });
+  });
+
+  const definitions = new Map<string, TraceabilityMatrixRow>();
+  const firstSeen = new Map<string, number>();
+  const edges = new Map<string, Set<string>>();
+  const indegree = new Map<string, number>();
+  let rank = 0;
+
+  keyedRows.forEach((rows) => rows.forEach(({ key, row }) => {
+    if (!definitions.has(key)) {
+      definitions.set(key, row);
+      firstSeen.set(key, rank);
+      rank += 1;
+    }
+    if (!edges.has(key)) edges.set(key, new Set());
+    if (!indegree.has(key)) indegree.set(key, 0);
+  }));
+
+  keyedRows.forEach((rows) => rows.forEach((current, index) => {
+    if (index === 0) return;
+    const previous = rows[index - 1];
+    if (previous.key === current.key) return;
+    const targets = edges.get(previous.key) || new Set<string>();
+    if (!targets.has(current.key)) {
+      targets.add(current.key);
+      edges.set(previous.key, targets);
+      indegree.set(current.key, (indegree.get(current.key) || 0) + 1);
+    }
+  }));
+
+  const available = [...definitions.keys()]
+    .filter((key) => (indegree.get(key) || 0) === 0)
+    .sort((first, second) => (firstSeen.get(first) || 0) - (firstSeen.get(second) || 0));
+  const orderedKeys: string[] = [];
+  while (available.length) {
+    const key = available.shift() as string;
+    orderedKeys.push(key);
+    (edges.get(key) || new Set()).forEach((target) => {
+      const nextIndegree = (indegree.get(target) || 0) - 1;
+      indegree.set(target, nextIndegree);
+      if (nextIndegree === 0) {
+        available.push(target);
+        available.sort((first, second) => (firstSeen.get(first) || 0) - (firstSeen.get(second) || 0));
+      }
+    });
+  }
+
+  // Fluxos muito diferentes podem gerar uma ordem circular. Nesse caso,
+  // preservamos os itens restantes na primeira ordem em que apareceram.
+  const ordered = new Set(orderedKeys);
+  [...definitions.keys()]
+    .filter((key) => !ordered.has(key))
+    .sort((first, second) => (firstSeen.get(first) || 0) - (firstSeen.get(second) || 0))
+    .forEach((key) => orderedKeys.push(key));
+
+  return orderedKeys.map((key) => ({
+    key,
+    definition: definitions.get(key) as TraceabilityMatrixRow,
+    rowsByRecord: keyedRows.map((rows) => rows.find((item) => item.key === key)?.row),
+  }));
+};
 
 export async function exportYieldComparisonExcel(records: YieldComparisonExportRecord[]) {
   const usableRecords = [...records]
@@ -169,8 +250,13 @@ export async function exportYieldComparisonExcel(records: YieldComparisonExportR
     views: [{ state: "frozen", xSplit: 1, ySplit: 4, showGridLines: false }],
     pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 },
   });
-  const columns = usableRecords.flatMap((record) =>
-    record.visiblePieceIndexes.map((pieceIndex) => ({ record, pieceIndex })),
+  const columns = usableRecords.flatMap((record, recordIndex) =>
+    record.visiblePieceIndexes.map((pieceIndex) => ({
+      record,
+      recordIndex,
+      pieceIndex,
+      pieceOrder: record.matrix.pieceOrders[pieceIndex] || pieceIndex + 1,
+    })),
   );
   const lastColumn = columns.length + 3;
   worksheet.mergeCells(1, 1, 1, lastColumn);
@@ -201,21 +287,16 @@ export async function exportYieldComparisonExcel(records: YieldComparisonExportR
   worksheet.getCell(2, 1).font = { bold: true, color: { argb: "FFFFFFFF" } };
   worksheet.getCell(2, 1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF245A86" } };
 
-  worksheet.addRow(["Produto / descarte", ...columns.map((_, index) => `Peça ${index + 1}`), "Total", "Rendimento"]);
+  worksheet.addRow(["Produto / descarte", ...columns.map(({ pieceOrder }) => `Peça ${pieceOrder}`), "Total", "Rendimento"]);
   const header = worksheet.getRow(3);
   header.font = { name: "Arial", size: 9, bold: true, color: { argb: "FFFFFFFF" } };
   header.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF173D6E" } };
   header.alignment = { horizontal: "center", vertical: "middle" };
 
-  const definitions = new Map<string, TraceabilityMatrixRow>();
-  usableRecords.forEach((record) => record.matrix.rows.forEach((row, index) => {
-    const key = rowKey(row, index);
-    if (!definitions.has(key)) definitions.set(key, row);
-  }));
-
-  definitions.forEach((definition, key) => {
-    const values = columns.map(({ record, pieceIndex }) => {
-      const matrixRow = record.matrix.rows.find((row, index) => rowKey(row, index) === key);
+  const layoutRows = buildYieldComparisonRowLayout(usableRecords);
+  layoutRows.forEach(({ definition, rowsByRecord }) => {
+    const values = columns.map(({ recordIndex, pieceIndex }) => {
+      const matrixRow = rowsByRecord[recordIndex];
       return matrixRow?.values[pieceIndex] || 0;
     });
     const references = columns.map(({ record, pieceIndex }) => record.referenceValues[pieceIndex] || 0);
@@ -243,7 +324,7 @@ export async function exportYieldComparisonExcel(records: YieldComparisonExportR
   columns.forEach((_, index) => { worksheet.getColumn(index + 2).width = 11; });
   worksheet.getColumn(lastColumn - 1).width = 14;
   worksheet.getColumn(lastColumn).width = 14;
-  worksheet.autoFilter = { from: { row: 3, column: 1 }, to: { row: 3 + definitions.size, column: lastColumn } };
+  worksheet.autoFilter = { from: { row: 3, column: 1 }, to: { row: 3 + layoutRows.length, column: lastColumn } };
   await downloadWorkbook(workbook, "comparativo-testes-selecionados.xlsx");
   return true;
 }

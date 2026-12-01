@@ -56,6 +56,21 @@ import {
 type PieceKey = Exclude<keyof DistributionPayload, "observacao" | "versao">;
 export type PlanningDestination = "CONTRATO" | "MI" | "SV";
 type ViewMode = "PECAS" | "PESO";
+type DestinationReferenceConfig = Record<
+  string,
+  { MI?: number; SV?: number }
+>;
+
+const DESTINATION_REFERENCE_STORAGE = "vertice-pcp-destination-references-v1";
+const loadDestinationReferences = (): DestinationReferenceConfig => {
+  try {
+    return JSON.parse(
+      localStorage.getItem(DESTINATION_REFERENCE_STORAGE) || "{}",
+    ) as DestinationReferenceConfig;
+  } catch {
+    return {};
+  }
+};
 
 export const WEEK_DAYS: Array<{
   key: PieceKey;
@@ -569,12 +584,16 @@ function DirectionSheet({
   const [suggestionContractId, setSuggestionContractId] = useState<
     number | null
   >(null);
-  const [visibleContractIds, setVisibleContractIds] = useState<Set<number>>(
-    new Set(),
-  );
+  const [hiddenContractsBySubgroup, setHiddenContractsBySubgroup] = useState<
+    Record<string, Set<number>>
+  >({});
   const [pendingHideContractId, setPendingHideContractId] = useState<
     number | null
   >(null);
+  const [pendingHideAll, setPendingHideAll] = useState(false);
+  const [selectedDayKey, setSelectedDayKey] = useState<PieceKey>("PECAS_SEG");
+  const [destinationReferences, setDestinationReferences] =
+    useState<DestinationReferenceConfig>(loadDestinationReferences);
   useEffect(() => {
     setAutomaticContracts(new Set());
     setPreview(null);
@@ -582,6 +601,7 @@ function DirectionSheet({
     setContractSearch("");
     setProductId("");
     setPieces(0);
+    if (cell?.dayKey) setSelectedDayKey(cell.dayKey);
   }, [cell?.dayKey, cell?.subgroup.SUBGRUPO_GER_REND]);
   const targetSubgroup = cell?.subgroup.SUBGRUPO_GER_REND || "";
   const groupContracts = contracts
@@ -601,21 +621,69 @@ function DirectionSheet({
         ) ||
         String(a.NROCONTRATO).localeCompare(String(b.NROCONTRATO), "pt-BR"),
     );
-  useEffect(() => {
-    setVisibleContractIds(
-      new Set(groupContracts.map((contract) => contract.SEQCONTRATO)),
-    );
-  }, [targetSubgroup]);
+  const destinationProductChoices = products
+    .filter(
+      (product) =>
+        product.SELECIONADO === "S" &&
+        normalized(product.SUBGRUPO_GER_REND) === normalized(targetSubgroup),
+    )
+    .sort((left, right) => left.SEQPRODUTO - right.SEQPRODUTO);
+  const legacyReferenceConfigKey = normalized(targetSubgroup);
+  const referenceConfigKey = `${normalized(cell?.subgroup.MACRO)}::${legacyReferenceConfigKey}`;
+  const savedDestinationReferences =
+    destinationReferences[referenceConfigKey] ||
+    destinationReferences[legacyReferenceConfigKey];
+  const existingMiReference = week.ITENS.find(
+    (item) =>
+      destinationOf(item) === "MI" &&
+      normalized(item.SUBGRUPO_GER_REND) === normalized(targetSubgroup),
+  )?.SEQPRODUTO;
+  const existingSvReference = week.ITENS.find(
+    (item) =>
+      destinationOf(item) === "SV" &&
+      normalized(item.SUBGRUPO_GER_REND) === normalized(targetSubgroup),
+  )?.SEQPRODUTO;
+  const miReferenceId = Number(
+    savedDestinationReferences?.MI ||
+      existingMiReference ||
+      destinationProductChoices[0]?.SEQPRODUTO ||
+      0,
+  );
+  const svReferenceId = Number(
+    savedDestinationReferences?.SV ||
+      existingSvReference ||
+      destinationProductChoices[0]?.SEQPRODUTO ||
+      0,
+  );
+  const subgroupVisibilityKey = `${week.ID_SEMANA}::${normalized(targetSubgroup)}`;
+  const hiddenContractIds =
+    hiddenContractsBySubgroup[subgroupVisibilityKey] || new Set<number>();
+  const visibleContractIds = new Set(
+    groupContracts
+      .filter((contract) => !hiddenContractIds.has(contract.SEQCONTRATO))
+      .map((contract) => contract.SEQCONTRATO),
+  );
   if (!cell) return null;
   const items = week.ITENS.filter(
     (item) =>
       normalized(item.SUBGRUPO_GER_REND) ===
         normalized(cell.subgroup.SUBGRUPO_GER_REND) &&
-      Number(item[cell.dayKey] || 0) > 0,
+      (destinationOf(item) !== "CONTRATO" ||
+        visibleContractIds.has(Number(item.SEQCONTRATO || 0))) &&
+      Number(item[selectedDayKey] || 0) > 0,
   );
-  const available = Number(day?.PECAS_DISPONIVEIS || 0);
+  const selectedDayDefinition = WEEK_DAYS.find(
+    (entry) => entry.key === selectedDayKey,
+  );
+  const selectedProductionDay = selectedDayDefinition
+    ? week.DIAS_PRODUCAO.find(
+        (entry) =>
+          weekday(String(entry.DATA)) === selectedDayDefinition.weekday,
+      )
+    : day;
+  const available = Number(selectedProductionDay?.PECAS_DISPONIVEIS || 0);
   const assigned = items.reduce(
-    (sum, item) => sum + Number(item[cell.dayKey] || 0),
+    (sum, item) => sum + Number(item[selectedDayKey] || 0),
     0,
   );
   const remaining = available - assigned;
@@ -644,12 +712,31 @@ function DirectionSheet({
     (contract) => contract.SEQCONTRATO === Number(contractId),
   );
   const setContractVisibility = (seqcontrato: number, visible: boolean) =>
-    setVisibleContractIds((current) => {
-      const next = new Set(current);
-      if (visible) next.add(seqcontrato);
-      else next.delete(seqcontrato);
-      return next;
+    setHiddenContractsBySubgroup((current) => {
+      const nextHidden = new Set(current[subgroupVisibilityKey] || []);
+      if (visible) nextHidden.delete(seqcontrato);
+      else nextHidden.add(seqcontrato);
+      return { ...current, [subgroupVisibilityKey]: nextHidden };
     });
+  const setAllContractsVisibility = (visible: boolean) =>
+    setHiddenContractsBySubgroup((current) => ({
+      ...current,
+      [subgroupVisibilityKey]: visible
+        ? new Set<number>()
+        : new Set(groupContracts.map((contract) => contract.SEQCONTRATO)),
+    }));
+  const groupHasPlanning = groupContracts.some((contract) =>
+    week.ITENS.some(
+      (item) =>
+        Number(item.SEQCONTRATO || 0) === contract.SEQCONTRATO &&
+        normalized(item.SUBGRUPO_GER_REND) === normalized(targetSubgroup) &&
+        WEEK_DAYS.some(({ key }) => Number(item[key] || 0) > 0),
+    ),
+  );
+  const requestHideAllContracts = () => {
+    if (groupHasPlanning) setPendingHideAll(true);
+    else setAllContractsVisibility(false);
+  };
   const requestContractVisibility = (seqcontrato: number, visible: boolean) => {
     if (visible) return setContractVisibility(seqcontrato, true);
     const hasPlanning = week.ITENS.some(
@@ -686,6 +773,74 @@ function DirectionSheet({
           (entry) => weekday(String(entry.DATA)) === definition.weekday,
         )
       : undefined;
+  };
+  const changeDestinationReference = async (
+    destinationType: "MI" | "SV",
+    seqproduto: number,
+  ) => {
+    const nextConfig: DestinationReferenceConfig = {
+      ...destinationReferences,
+      [referenceConfigKey]: {
+        ...savedDestinationReferences,
+        [destinationType]: seqproduto,
+      },
+    };
+    setDestinationReferences(nextConfig);
+    localStorage.setItem(
+      DESTINATION_REFERENCE_STORAGE,
+      JSON.stringify(nextConfig),
+    );
+    const existing = week.ITENS.filter(
+      (item) =>
+        destinationOf(item) === destinationType &&
+        normalized(item.SUBGRUPO_GER_REND) === normalized(targetSubgroup),
+    );
+    if (!existing.length || existing.every((item) => item.SEQPRODUTO === seqproduto))
+      return;
+    const product = destinationProductChoices.find(
+      (item) => item.SEQPRODUTO === seqproduto,
+    );
+    if (!product) return;
+    const distribution = emptyDistribution();
+    WEEK_DAYS.forEach(({ key }) => {
+      distribution[key] = existing.reduce(
+        (sum, item) => sum + Number(item[key] || 0),
+        0,
+      );
+    });
+    const totalPieces = WEEK_DAYS.reduce(
+      (sum, { key }) => sum + Number(distribution[key] || 0),
+      0,
+    );
+    if (totalPieces <= 0) return;
+    const projectedWeight = WEEK_DAYS.reduce(
+      (sum, { key }) =>
+        sum +
+        Number(distribution[key] || 0) *
+          planningWeightPerPiece(
+            dayByKey(key),
+            Number(product.RENDIMENTO_PCT || 0),
+            product.MACRO,
+          ),
+      0,
+    );
+    setSaving(true);
+    try {
+      for (const item of existing) await onDelete(item.ID_ITEM, false);
+      await onAdd(
+        destinationType,
+        null,
+        seqproduto,
+        projectedWeight,
+        distribution,
+        targetSubgroup,
+      );
+      toast.success(
+        `Referência de ${destinationType === "MI" ? "MI" : "Sem venda"} alterada sem perder as peças planejadas.`,
+      );
+    } finally {
+      setSaving(false);
+    }
   };
   const selectedGroup = selectedContract?.GRUPOS?.find(
     (group) =>
@@ -725,7 +880,7 @@ function DirectionSheet({
       };
     const startIndex = Math.max(
       0,
-      WEEK_DAYS.findIndex((entry) => entry.key === cell.dayKey),
+      WEEK_DAYS.findIndex((entry) => entry.key === selectedDayKey),
     );
     for (let index = startIndex; index < WEEK_DAYS.length; index += 1) {
       const definition = WEEK_DAYS[index];
@@ -771,8 +926,8 @@ function DirectionSheet({
     };
   })();
   const selectedDayKeys = [
-    cell.dayKey,
-    ...[...repeatDays].filter((key) => key !== cell.dayKey),
+    selectedDayKey,
+    ...[...repeatDays].filter((key) => key !== selectedDayKey),
   ];
   const projectedWeight =
     destination === "CONTRATO"
@@ -987,11 +1142,62 @@ function DirectionSheet({
                 tone={remaining < 0 ? "red" : "amber"}
               />
             </div>
+            <section className="rounded-xl border border-[#A9B7C2] bg-[#E7ECEF] p-3">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-black text-[#173D6E]">
+                    Referências das linhas padrão
+                  </h3>
+                  <p className="text-[10px] font-semibold text-[#60778D]">
+                    O produto escolhido fornece somente o rendimento usado para
+                    converter peças em peso.
+                  </p>
+                </div>
+                <span className="rounded-full bg-[#173D6E] px-2.5 py-1 text-[9px] font-black text-white">
+                  {cell.subgroup.SUBGRUPO_GER_REND}
+                </span>
+              </div>
+              <div className="grid gap-3 md:grid-cols-2">
+                {(
+                  [
+                    ["MI", "Mercado Interno", miReferenceId],
+                    ["SV", "Sem venda", svReferenceId],
+                  ] as Array<["MI" | "SV", string, number]>
+                ).map(([type, label, selectedId]) => (
+                  <label key={type} className="block">
+                    <span className="mb-1 block text-[10px] font-black uppercase text-[#173D6E]">
+                      Produto de referência — {label}
+                    </span>
+                    <select
+                      value={selectedId || ""}
+                      disabled={locked || saving || !destinationProductChoices.length}
+                      onChange={(event) =>
+                        void changeDestinationReference(
+                          type,
+                          Number(event.target.value),
+                        )
+                      }
+                      className="h-10 w-full rounded-md border border-[#A9B7C2] bg-white px-3 text-xs font-bold text-[#173D6E]"
+                    >
+                      <option value="">Selecione código, produto e rendimento</option>
+                      {destinationProductChoices.map((product) => (
+                        <option key={product.SEQPRODUTO} value={product.SEQPRODUTO}>
+                          {product.SEQPRODUTO} · {product.PRODUTO} · rendimento {kg.format(Number(product.RENDIMENTO_PCT || 0))}%
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+              </div>
+            </section>
             <WeeklyAllocationEditor
               week={week}
               subgroup={cell.subgroup}
-              activeDayKey={cell.dayKey}
+              activeDayKey={selectedDayKey}
+              onActiveDayChange={setSelectedDayKey}
               contracts={contracts}
+              configuredProducts={destinationProductChoices}
+              destinationReferenceIds={{ MI: miReferenceId, SV: svReferenceId }}
               visibleContractIds={visibleContractIds}
               locked={locked}
               onAdd={onAdd}
@@ -1004,8 +1210,8 @@ function DirectionSheet({
                 <h3 className="mb-3 text-sm font-black text-[#173D6E]">
                   Novo direcionamento
                 </h3>
-                <div className="grid grid-cols-3 gap-2">
-                  {(["CONTRATO", "MI", "SV"] as PlanningDestination[]).map(
+                <div className="grid grid-cols-1 gap-2">
+                  {(["CONTRATO"] as PlanningDestination[]).map(
                     (type) => (
                       <Button
                         type="button"
@@ -1060,17 +1266,17 @@ function DirectionSheet({
                         <button
                           type="button"
                           className="text-[10px] font-black text-[#173D6E] hover:underline"
-                          onClick={() =>
-                            setVisibleContractIds(
-                              new Set(
-                                groupContracts.map(
-                                  (contract) => contract.SEQCONTRATO,
-                                ),
-                              ),
-                            )
-                          }
+                          onClick={() => setAllContractsVisibility(true)}
                         >
                           Marcar todos
+                        </button>
+                        <span className="text-[#A9B7C2]">|</span>
+                        <button
+                          type="button"
+                          className="text-[10px] font-black text-[#8F1239] hover:underline"
+                          onClick={requestHideAllContracts}
+                        >
+                          Desmarcar todos
                         </button>
                       </div>
                     </div>
@@ -1394,7 +1600,7 @@ function DirectionSheet({
                         Repetir direcionamento em outros dias
                       </summary>
                       <div className="mt-3 grid grid-cols-3 gap-2">
-                        {WEEK_DAYS.filter(({ key }) => key !== cell.dayKey).map(
+                        {WEEK_DAYS.filter(({ key }) => key !== selectedDayKey).map(
                           ({ key, label }) => {
                             const availableDay = dayByKey(key);
                             return (
@@ -1530,9 +1736,12 @@ function DirectionSheet({
         </AlertDialogContent>
       </AlertDialog>
       <AlertDialog
-        open={pendingHideContractId !== null}
+        open={pendingHideContractId !== null || pendingHideAll}
         onOpenChange={(next) => {
-          if (!next) setPendingHideContractId(null);
+          if (!next) {
+            setPendingHideContractId(null);
+            setPendingHideAll(false);
+          }
         }}
       >
         <AlertDialogContent className="max-w-lg overflow-hidden border-0 p-0">
@@ -1546,7 +1755,9 @@ function DirectionSheet({
                   Contrato com planejamento
                 </p>
                 <AlertDialogTitle className="text-xl font-black text-white">
-                  Ocultar este contrato?
+                  {pendingHideAll
+                    ? "Ocultar todos os contratos?"
+                    : "Ocultar este contrato?"}
                 </AlertDialogTitle>
               </div>
             </div>
@@ -1554,34 +1765,46 @@ function DirectionSheet({
           <div className="p-5">
             <AlertDialogHeader>
               <AlertDialogDescription className="text-sm leading-6 text-[#526B82]">
-                O contrato{" "}
-                <strong className="text-[#173D6E]">
-                  {pendingHideContract?.NROCONTRATO}
-                </strong>{" "}
-                possui quantidades planejadas para{" "}
+                {pendingHideAll ? (
+                  <>Alguns contratos selecionados possuem</>
+                ) : (
+                  <>
+                    O contrato{" "}
+                    <strong className="text-[#173D6E]">
+                      {pendingHideContract?.NROCONTRATO}
+                    </strong>{" "}
+                    possui
+                  </>
+                )}{" "}
+                quantidades planejadas para{" "}
                 <strong className="text-[#173D6E]">
                   {cell.subgroup.SUBGRUPO_GER_REND}
                 </strong>
-                . Ele será apenas ocultado do calendário; nenhuma quantidade
-                será apagada.
+                . {pendingHideAll ? "Eles serão" : "Ele será"} apenas
+                ocultado da alocação semanal; nenhuma quantidade será apagada.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className="mt-5">
               <AlertDialogCancel
                 className="h-10"
-                onClick={() => setPendingHideContractId(null)}
+                onClick={() => {
+                  setPendingHideContractId(null);
+                  setPendingHideAll(false);
+                }}
               >
-                Manter visível
+                Manter visíveis
               </AlertDialogCancel>
               <AlertDialogAction
                 className="h-10 bg-[#8F1239] hover:bg-[#74102F]"
                 onClick={() => {
-                  if (pendingHideContractId)
+                  if (pendingHideAll) setAllContractsVisibility(false);
+                  else if (pendingHideContractId)
                     setContractVisibility(pendingHideContractId, false);
                   setPendingHideContractId(null);
+                  setPendingHideAll(false);
                 }}
               >
-                Ocultar contrato
+                {pendingHideAll ? "Ocultar todos" : "Ocultar contrato"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </div>
@@ -1595,7 +1818,10 @@ function WeeklyAllocationEditor({
   week,
   subgroup,
   activeDayKey,
+  onActiveDayChange,
   contracts,
+  configuredProducts,
+  destinationReferenceIds,
   visibleContractIds,
   locked,
   onAdd,
@@ -1606,7 +1832,10 @@ function WeeklyAllocationEditor({
   week: WeeklyPlanningWeek;
   subgroup: WeeklyPlanningSubgroup;
   activeDayKey: PieceKey;
+  onActiveDayChange: (key: PieceKey) => void;
   contracts: WeeklyPlanningContract[];
+  configuredProducts: WeeklyPlanningConfiguredProduct[];
+  destinationReferenceIds: { MI: number; SV: number };
   visibleContractIds: Set<number>;
   locked: boolean;
   onAdd: Props["onAdd"];
@@ -1614,6 +1843,9 @@ function WeeklyAllocationEditor({
   onDelete: Props["onDelete"];
   onSuggestOthers: (seqcontrato: number) => Promise<void>;
 }) {
+  const visibleContractKey = [...visibleContractIds]
+    .sort((left, right) => left - right)
+    .join(",");
   const allAllocations = week.ITENS.filter(
     (item) =>
       normalized(item.SUBGRUPO_GER_REND) ===
@@ -1622,6 +1854,7 @@ function WeeklyAllocationEditor({
   const contractAllocations = allAllocations.filter(
     (item) => destinationOf(item) === "CONTRATO",
   );
+  const allocationMembersById = new Map<number, WeeklyPlanningItem[]>();
   const selectedContractRows = contracts
     .filter((contract) => {
       const belongsToGroup =
@@ -1653,7 +1886,6 @@ function WeeklyAllocationEditor({
       const existing = contractAllocations.filter(
         (item) => Number(item.SEQCONTRATO) === contract.SEQCONTRATO,
       );
-      if (existing.length) return existing;
       const group = contract.GRUPOS?.find(
         (entry) =>
           normalized(entry.SUBGRUPO_GER_REND) ===
@@ -1668,6 +1900,51 @@ function WeeklyAllocationEditor({
         products.find((entry) => group?.SEQPRODUTOS.includes(entry.SEQPRODUTO)) ||
         products[0];
       if (!product) return [];
+      if (existing.length) {
+        const primary = existing[0];
+        const totalLimit = existing.reduce(
+          (sum, item) =>
+            sum + Number(item.PESO_PLANEJADO || item.PESO_CONTRATO || 0),
+          0,
+        );
+        const averageYield =
+          totalLimit > 0
+            ? existing.reduce(
+                (sum, item) =>
+                  sum +
+                  Number(item.RENDIMENTO_PCT || 0) *
+                    Number(item.PESO_PLANEJADO || item.PESO_CONTRATO || 0),
+                0,
+              ) / totalLimit
+            : Number(
+                group?.RENDIMENTO_EFETIVO_PCT ||
+                  subgroup.RENDIMENTO_REFERENCIA_PCT ||
+                  0,
+              );
+        const sumPieces = (key: PieceKey) =>
+          existing.reduce((sum, item) => sum + Number(item[key] || 0), 0);
+        const consolidated: WeeklyPlanningItem = {
+          ...primary,
+          SEQPRODUTO: product.SEQPRODUTO,
+          DESCRICAO_PRODUTO: subgroup.SUBGRUPO_GER_REND,
+          PESO_CONTRATO: totalLimit,
+          PESO_PLANEJADO: totalLimit,
+          RENDIMENTO_PCT: averageYield,
+          PECAS_SEG: sumPieces("PECAS_SEG"),
+          PECAS_TER: sumPieces("PECAS_TER"),
+          PECAS_QUA: sumPieces("PECAS_QUA"),
+          PECAS_QUI: sumPieces("PECAS_QUI"),
+          PECAS_SEX: sumPieces("PECAS_SEX"),
+          PECAS_SAB: sumPieces("PECAS_SAB"),
+          PECAS_DOM: sumPieces("PECAS_DOM"),
+          TOTAL_PECAS: existing.reduce(
+            (sum, item) => sum + Number(item.TOTAL_PECAS || 0),
+            0,
+          ),
+        };
+        allocationMembersById.set(primary.ID_ITEM, existing);
+        return [consolidated];
+      }
       const balance = Number(
         group?.SALDO_A_PLANEJAR ??
           products.reduce(
@@ -1719,9 +1996,76 @@ function WeeklyAllocationEditor({
       };
       return [virtualRow];
     });
+  const destinationRows = (["MI", "SV"] as const).map((type) => {
+    const existing = allAllocations.filter(
+      (item) => destinationOf(item) === type,
+    );
+    const referenceId = destinationReferenceIds[type];
+    const reference = configuredProducts.find(
+      (product) => product.SEQPRODUTO === referenceId,
+    );
+    const primary = existing[0];
+    const sumPieces = (key: PieceKey) =>
+      existing.reduce((sum, item) => sum + Number(item[key] || 0), 0);
+    const row: WeeklyPlanningItem = {
+      ...(primary || {}),
+      ID_ITEM: primary?.ID_ITEM ?? (type === "MI" ? -910000001 : -910000002),
+      ID_SEMANA: week.ID_SEMANA,
+      DESTINO_TIPO: type,
+      ORIGEM: primary?.ORIGEM || "MANUAL",
+      SEQCONTRATO: null,
+      NROCONTRATO: type === "MI" ? "MI" : "SV",
+      CLIENTE: type === "MI" ? "Mercado Interno" : "Produzir sem venda",
+      SEQPRODUTO: reference?.SEQPRODUTO || primary?.SEQPRODUTO || 0,
+      DESCRICAO_PRODUTO:
+        reference?.PRODUTO ||
+        primary?.DESCRICAO_PRODUTO ||
+        subgroup.SUBGRUPO_GER_REND,
+      SUBGRUPO_GER_REND: subgroup.SUBGRUPO_GER_REND,
+      MACRO: reference?.MACRO || primary?.MACRO || subgroup.MACRO,
+      PESO_CONTRATO: 0,
+      PESO_PLANEJADO: Number(primary?.PESO_PLANEJADO || 0),
+      RENDIMENTO_PCT: Number(
+        reference?.RENDIMENTO_PCT ||
+          primary?.RENDIMENTO_PCT ||
+          subgroup.RENDIMENTO_REFERENCIA_PCT ||
+          0,
+      ),
+      PECAS_SEG: sumPieces("PECAS_SEG"),
+      PECAS_TER: sumPieces("PECAS_TER"),
+      PECAS_QUA: sumPieces("PECAS_QUA"),
+      PECAS_QUI: sumPieces("PECAS_QUI"),
+      PECAS_SEX: sumPieces("PECAS_SEX"),
+      PECAS_SAB: sumPieces("PECAS_SAB"),
+      PECAS_DOM: sumPieces("PECAS_DOM"),
+      PESO_SEG: 0,
+      PESO_TER: 0,
+      PESO_QUA: 0,
+      PESO_QUI: 0,
+      PESO_SEX: 0,
+      PESO_SAB: 0,
+      PESO_DOM: 0,
+      TOTAL_PECAS: existing.reduce(
+        (sum, item) => sum + Number(item.TOTAL_PECAS || 0),
+        0,
+      ),
+      PESO_PROJETADO: existing.reduce(
+        (sum, item) => sum + Number(item.PESO_PROJETADO || 0),
+        0,
+      ),
+      DIAS_UTEIS: primary?.DIAS_UTEIS || 0,
+      PECAS_DISPONIVEIS_SEMANA: primary?.PECAS_DISPONIVEIS_SEMANA || 0,
+      PESO_POTENCIAL_SEMANA: primary?.PESO_POTENCIAL_SEMANA || 0,
+      SALDO_APOS_PLANEJAMENTO: 0,
+      OBSERVACAO: primary?.OBSERVACAO || "",
+      VERSAO: primary?.VERSAO || 0,
+    };
+    if (primary) allocationMembersById.set(primary.ID_ITEM, existing);
+    return row;
+  });
   const allocations = [
     ...selectedContractRows,
-    ...allAllocations.filter((item) => destinationOf(item) !== "CONTRATO"),
+    ...destinationRows,
   ];
   const [drafts, setDrafts] = useState<Record<number, DistributionPayload>>({});
   const [savingId, setSavingId] = useState<number | null>(null);
@@ -1745,7 +2089,14 @@ function WeeklyAllocationEditor({
         allocations.map((item) => [item.ID_ITEM, itemDistribution(item)]),
       ),
     );
-  }, [week.ITENS, subgroup.SUBGRUPO_GER_REND, visibleContractIds, contracts]);
+  }, [
+    week.ITENS,
+    subgroup.SUBGRUPO_GER_REND,
+    visibleContractKey,
+    contracts,
+    destinationReferenceIds.MI,
+    destinationReferenceIds.SV,
+  ]);
   const dayForKey = (key: PieceKey) => {
     const definition = WEEK_DAYS.find((entry) => entry.key === key);
     return definition
@@ -1757,7 +2108,7 @@ function WeeklyAllocationEditor({
   const distributionFor = (item: WeeklyPlanningItem) =>
     drafts[item.ID_ITEM] || itemDistribution(item);
   const usedOnDay = (key: PieceKey) =>
-    allAllocations.reduce(
+    allocations.reduce(
       (sum, item) => sum + Number(distributionFor(item)[key] || 0),
       0,
     );
@@ -1783,7 +2134,9 @@ function WeeklyAllocationEditor({
   const itemLimit = (item: WeeklyPlanningItem) =>
     Number(item.PESO_PLANEJADO || item.PESO_CONTRATO || 0);
   const exceedsContract = (item: WeeklyPlanningItem) =>
-    itemLimit(item) > 0 && itemWeight(item) > itemLimit(item) + 0.01;
+    destinationOf(item) === "CONTRATO" &&
+    itemLimit(item) > 0 &&
+    itemWeight(item) > itemLimit(item) + 0.01;
   const automaticDistributionFor = (
     item: WeeklyPlanningItem,
     startKey: PieceKey,
@@ -1807,7 +2160,7 @@ function WeeklyAllocationEditor({
         Number(item.RENDIMENTO_PCT || 0),
         item.MACRO,
       );
-      const usedByOthers = allAllocations
+      const usedByOthers = allocations
         .filter((allocation) => allocation.ID_ITEM !== item.ID_ITEM)
         .reduce(
           (sum, allocation) =>
@@ -1843,17 +2196,31 @@ function WeeklyAllocationEditor({
     distribution: DistributionPayload,
   ) => {
     if (item.ID_ITEM < 0) {
+      const destinationType = destinationOf(item);
       await onAdd(
-        "CONTRATO",
-        Number(item.SEQCONTRATO),
-        item.SEQPRODUTO,
-        itemLimit(item),
+        destinationType,
+        destinationType === "CONTRATO" ? Number(item.SEQCONTRATO) : null,
+        item.SEQPRODUTO > 0 ? item.SEQPRODUTO : null,
+        destinationType === "CONTRATO"
+          ? itemLimit(item)
+          : itemWeight(item, distribution),
         distribution,
         subgroup.SUBGRUPO_GER_REND,
       );
       return;
     }
-    await onUpdate(item, distribution);
+    const members = allocationMembersById.get(item.ID_ITEM) || [item];
+    for (const duplicate of members.slice(1)) {
+      await onUpdate(duplicate, {
+        ...emptyDistribution(),
+        observacao: duplicate.OBSERVACAO || "",
+        versao: duplicate.VERSAO,
+      });
+    }
+    await onUpdate(members[0], {
+      ...distribution,
+      versao: members[0].VERSAO,
+    });
   };
   const autoFill = async (
     item: WeeklyPlanningItem,
@@ -1873,6 +2240,41 @@ function WeeklyAllocationEditor({
         toast.info(
           `A semana não possui capacidade para ${kg.format(suggestion.remainingWeight)} kg do saldo deste contrato.`,
         );
+    } finally {
+      setSavingId(null);
+    }
+  };
+  const fillAvailableDestinationDay = async (
+    item: WeeklyPlanningItem,
+    key: PieceKey = activeDayKey,
+  ) => {
+    const currentDistribution = distributionFor(item);
+    const ownPieces = Number(currentDistribution[key] || 0);
+    const usedByOtherRows = Math.max(0, usedOnDay(key) - ownPieces);
+    const availableForRow = Math.max(
+      0,
+      Math.floor(availableOnDay(key) - usedByOtherRows),
+    );
+    if (availableForRow <= 0) {
+      toast.info(
+        `Não há produção livre em ${WEEK_DAYS.find((day) => day.key === key)?.label || "este dia"}.`,
+      );
+      return;
+    }
+    const distribution = {
+      ...currentDistribution,
+      [key]: availableForRow,
+    };
+    setDrafts((current) => ({
+      ...current,
+      [item.ID_ITEM]: distribution,
+    }));
+    setSavingId(item.ID_ITEM);
+    try {
+      await persistDistribution(item, distribution);
+      toast.success(
+        `${destinationLabel(item)} recebeu ${quantity.format(availableForRow)} peça(s) livres em ${WEEK_DAYS.find((day) => day.key === key)?.label}.`,
+      );
     } finally {
       setSavingId(null);
     }
@@ -1977,10 +2379,10 @@ function WeeklyAllocationEditor({
     setClearDayKey(null);
     setSavingId(-1);
     try {
-      for (const item of allAllocations) {
+      for (const item of allocations.filter((entry) => entry.ID_ITEM >= 0)) {
         const distribution = { ...distributionFor(item), [key]: 0 };
         setDrafts((current) => ({ ...current, [item.ID_ITEM]: distribution }));
-        await onUpdate(item, distribution);
+        await persistDistribution(item, distribution);
       }
     } finally {
       setSavingId(null);
@@ -2077,10 +2479,32 @@ function WeeklyAllocationEditor({
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
-                      <span className="block font-black">{label}</span>
-                      <span className="text-[9px] font-bold text-[#60778D]">
-                        {dayLabel(productionDay)}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onActiveDayChange(key)}
+                        className="w-full rounded px-1 py-0.5 hover:bg-white/70"
+                        title={`Selecionar ${label} para editar e preencher`}
+                      >
+                        <span className="block font-black">{label}</span>
+                        <span className="text-[9px] font-bold text-[#60778D]">
+                          {dayLabel(productionDay)}
+                        </span>
+                        {key === activeDayKey && (
+                          <span className="mt-0.5 block text-[8px] font-black uppercase text-[#8F1239]">
+                            Dia selecionado
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onActiveDayChange(key);
+                          setBasisDayKey(key);
+                        }}
+                        className="mt-1 text-[8px] font-black uppercase text-[#5B2C6F] hover:underline"
+                      >
+                        Ver dados
+                      </button>
                     </th>
                   );
                 })}
@@ -2124,24 +2548,38 @@ function WeeklyAllocationEditor({
                             className={`text-left font-black hover:underline ${contractOver ? "text-red-800" : "text-[#173D6E]"}`}
                           >
                             {destinationLabel(item)}{" "}
-                            <span className="ml-1 text-[#0B4F7C]">
-                              · saldo {kg.format(itemLimit(item))} kg
-                            </span>
+                            {destinationOf(item) === "CONTRATO" ? (
+                              <span className="ml-1 text-[#0B4F7C]">
+                                · saldo {kg.format(itemLimit(item))} kg
+                              </span>
+                            ) : (
+                              <span className="ml-1 text-[#5B2C6F]">
+                                · ref. {item.SEQPRODUTO || "não configurada"} · {kg.format(Number(item.RENDIMENTO_PCT || 0))}%
+                              </span>
+                            )}
                           </button>
                           <p className="mt-0.5 max-w-[190px] truncate text-[10px] font-semibold text-[#60778D]">
                             {item.CLIENTE || ""}
                           </p>
-                          <p className="mt-1 text-[10px] font-black text-[#0B4F7C]">
-                            Embarque:{" "}
-                            {contractFor(item)?.DTA_EMBARQUE
-                              ? displayDate(
-                                  String(contractFor(item)?.DTA_EMBARQUE),
-                                )
-                              : "sem data"}
-                          </p>
+                          {destinationOf(item) === "CONTRATO" ? (
+                            <p className="mt-1 text-[10px] font-black text-[#0B4F7C]">
+                              Embarque:{" "}
+                              {contractFor(item)?.DTA_EMBARQUE
+                                ? displayDate(
+                                    String(contractFor(item)?.DTA_EMBARQUE),
+                                  )
+                                : "sem data"}
+                            </p>
+                          ) : (
+                            <p className="mt-1 max-w-[205px] truncate text-[10px] font-black text-[#5B2C6F]">
+                              {item.SEQPRODUTO || "—"} · {item.DESCRICAO_PRODUTO}
+                            </p>
+                          )}
                           {item.ID_ITEM < 0 && (
                             <p className="mt-1 inline-flex rounded-full bg-[#E9E1EE] px-2 py-0.5 text-[9px] font-black text-[#5B2C6F]">
-                              Selecionado · aguardando planejamento
+                              {destinationOf(item) === "CONTRATO"
+                                ? "Selecionado · aguardando planejamento"
+                                : "Linha padrão · aguardando peças"}
                             </p>
                           )}
                           {contractOver && (
@@ -2154,14 +2592,24 @@ function WeeklyAllocationEditor({
                           type="button"
                           size="icon"
                           variant="outline"
-                          className="h-8 w-8 shrink-0 border-[#244B70] bg-[#173D6E] text-white hover:bg-[#102F53] hover:text-white"
+                          className={`h-8 w-8 shrink-0 text-white ${destinationOf(item) === "CONTRATO" ? "border-[#244B70] bg-[#173D6E] hover:bg-[#102F53] hover:text-white" : "border-[#5B2C6F] bg-[#5B2C6F] hover:bg-[#472255] hover:text-white"}`}
                           disabled={
                             locked ||
-                            itemLimit(item) <= 0 ||
-                            savingId === item.ID_ITEM
+                            savingId === item.ID_ITEM ||
+                            (destinationOf(item) === "CONTRATO"
+                              ? itemLimit(item) <= 0
+                              : availableOnDay(activeDayKey) <= 0)
                           }
-                          onClick={() => void autoFill(item)}
-                          title="Preencher pelo saldo e disponibilidade a partir do dia selecionado"
+                          onClick={() =>
+                            destinationOf(item) === "CONTRATO"
+                              ? void autoFill(item)
+                              : void fillAvailableDestinationDay(item)
+                          }
+                          title={
+                            destinationOf(item) === "CONTRATO"
+                              ? "Preencher pelo saldo e disponibilidade a partir do dia selecionado"
+                              : `Preencher ${destinationLabel(item)} com toda a produção ainda livre no dia selecionado`
+                          }
                         >
                           {savingId === item.ID_ITEM ? (
                             <Loader2 className="h-4 w-4 animate-spin" />
@@ -2223,8 +2671,9 @@ function WeeklyAllocationEditor({
                         {quantity.format(totalPieces)} pç
                       </p>
                       <p className="mt-1 text-[10px] font-bold">
-                        {kg.format(totalWeight)} / {kg.format(itemLimit(item))}{" "}
-                        kg
+                        {destinationOf(item) === "CONTRATO"
+                          ? `${kg.format(totalWeight)} / ${kg.format(itemLimit(item))} kg`
+                          : `${kg.format(totalWeight)} kg projetados`}
                       </p>
                     </td>
                     <td className="border-l p-2">
@@ -2295,7 +2744,10 @@ function WeeklyAllocationEditor({
                   return (
                     <td
                       key={key}
-                      onClick={() => setBasisDayKey(key)}
+                      onClick={() => {
+                        onActiveDayChange(key);
+                        setBasisDayKey(key);
+                      }}
                       title="Ver composição da produção disponível"
                       className={`cursor-pointer border-l p-2 text-center transition hover:ring-2 hover:ring-inset hover:ring-[#5B2C6F] ${isOver(key) ? "bg-[#F3D9E0] text-[#8F1239]" : free > 0 ? "bg-[#E9E1EE] text-[#5B2C6F]" : "bg-[#D8E2E8] text-[#173D6E]"}`}
                     >

@@ -133,6 +133,11 @@ export default function ProjecaoPecas() {
           </div>
         </header>
 
+        <div className="mt-4 flex items-start gap-3 rounded-xl border border-[#B8A1C9] bg-[#F0EAF5] px-4 py-3 text-[#50336B]">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+          <div><p className="text-sm font-black">O que aparece no realizado</p><p className="mt-0.5 text-xs font-semibold leading-5 text-[#6B4B82]">Somente matérias-primas que já foram vinculadas a uma ordem e entraram no processo de desossa. Itens ainda livres no estoque aparecem na aba Projeção.</p></div>
+        </div>
+
         <Card className="mt-5 border-[#CBD8E3] bg-white shadow-sm">
           <CardContent className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8 xl:items-end sm:p-5">
             <FiltroData label="Data de abate" value={dataAbate} onChange={setDataAbate} />

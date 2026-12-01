@@ -323,7 +323,7 @@ export async function exportContractsPlanningToExcel({
   };
   withoutDestinationSheet.headerFooter.oddFooter = "Vértice PCP · Estoque livre sem contrato com saldo";
 
-  const insufficientBalanceSheet = workbook.addWorksheet("SALDO INSUFICIENTE", {
+  const insufficientBalanceSheet = workbook.addWorksheet("SEM ALOCACAO", {
     views: [{ state: "frozen", ySplit: 1, activeCell: "A2", showGridLines: false }],
   });
   insufficientBalanceSheet.columns = [

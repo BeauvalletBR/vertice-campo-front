@@ -20,14 +20,41 @@ export interface ProjecaoPecasAnimal {
   brinco?: string | null;
   lesoes?: ProjecaoPecasLesao[] | null;
   conformacao?: number | string | null;
+  data_abate?: string | null;
+  itens_disponiveis?: number | null;
+  peso_disponivel?: number | null;
+  ordens_candidatas?: number[] | null;
   [key: string]: unknown;
 }
 
 export interface ProjecaoPecasResponse {
   data_inicial: string;
   data_final: string;
+  nivel: number;
+  sequenciais_solicitados: number[];
   total: number;
   animais: ProjecaoPecasAnimal[];
+}
+
+export interface ProjecaoPecasConsultaDesossaOrdem {
+  NROORDEM: number;
+  DESCRICAO?: string | null;
+  DATA_INICIO?: string | null;
+  DATA_FINAL?: string | null;
+  STATUS?: number | string | null;
+  FINALIZADO?: string | null;
+  DATAS_ABATE: string[];
+  SEQUENCIAS_JA_UTILIZADAS: number;
+}
+
+export interface ProjecaoPecasConsultaDesossaResponse {
+  DATA_DESOSSA: string;
+  FILTRO_ORDEM?: number | null;
+  ORDENS: ProjecaoPecasConsultaDesossaOrdem[];
+  DATAS_ABATE: string[];
+  TOTAL_SEQUENCIAS: number;
+  ANIMAIS: ProjecaoPecasAnimal[];
+  AVISOS: string[];
 }
 
 export interface ProjecaoPecasMateriaPrima {
@@ -212,6 +239,7 @@ const readError = async (response: Response) => {
 export async function consultarProjecaoPecas(
   dataInicial: string,
   dataFinal: string,
+  animais?: number[],
 ): Promise<ProjecaoPecasResponse> {
   const response = await fetch(getBackendUrl("/projecao-pecas/animais"), {
     method: "POST",
@@ -219,12 +247,32 @@ export async function consultarProjecaoPecas(
     body: JSON.stringify({
       data_inicial: dataInicial,
       data_final: dataFinal,
+      animais: animais?.length ? animais : undefined,
+      nivel: 9,
     }),
   });
 
   if (response.status === 401) {
     window.dispatchEvent(new Event("sessao-expirada"));
   }
+  if (!response.ok) throw new Error(await readError(response));
+  return response.json();
+}
+
+export async function consultarProjecaoPecasPorDesossa(
+  dataDesossa: string,
+  nroordem?: number,
+): Promise<ProjecaoPecasConsultaDesossaResponse> {
+  const response = await fetch(getBackendUrl("/projecao-pecas/consulta-desossa"), {
+    method: "POST",
+    headers: getAuthHeaders(true),
+    cache: "no-store",
+    body: JSON.stringify({
+      data_desossa: dataDesossa,
+      nroordem,
+    }),
+  });
+  if (response.status === 401) window.dispatchEvent(new Event("sessao-expirada"));
   if (!response.ok) throw new Error(await readError(response));
   return response.json();
 }

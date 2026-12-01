@@ -54,6 +54,9 @@ export interface ContractProduct {
   ORIGEM_RESERVA?: "MANUAL" | "PLANILHA" | "FILA"; SUBGRUPO_GER_REND?: string | null;
   MAT_PRIMA?: string | null; RESFCONG?: string | null; PROPORCAO_CORTE?: number | null;
   META_PRODUTO?: number | null;
+  FALTANTE_PRODUZIR?: number | null; PESO_DISPONIVEL_CONSIDERADO?: number | null;
+  PRODUCAO_DIA?: number | null; DIAS_PRODUCAO?: number | null;
+  PREVISAO_TERMINO?: string | null; PENDENCIAS_PREVISAO?: string[];
   VALIDADE?: number | null; TIPOVALIDADE?: "D" | "M" | "A" | null;
   DATA_REFERENCIA_VALIDADE?: string | null; DATA_MINIMA_PRODUCAO?: string | null;
   PESO_ESTOQUE_ELEGIVEL?: number; PESO_ESTOQUE_ATENCAO?: number;

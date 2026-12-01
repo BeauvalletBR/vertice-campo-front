@@ -18,6 +18,7 @@ import {
   PanelLeftOpen,
   PackageSearch,
   PlusCircle,
+  ScanSearch,
   Settings2,
   ShieldCheck,
   TrendingUp,
@@ -407,6 +408,13 @@ export function AppSidebar() {
           title: "Realizado",
           url: "/projecao-pecas",
           icon: PackageSearch,
+          access: APP_ROUTE_ACCESS.projecaoPecas,
+        },
+        {
+          id: "projecao-pecas-consulta",
+          title: "Consulta",
+          url: "/projecao-pecas/consulta",
+          icon: ScanSearch,
           access: APP_ROUTE_ACCESS.projecaoPecas,
         },
         {

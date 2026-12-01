@@ -120,6 +120,22 @@ const releasedOldStockWeight = (item: ContractStock) => Math.min(
 const inputDate = (value: string | null | undefined) =>
   value ? String(value).slice(0, 10) : "";
 
+const contractProductionFinishesAfterShipping = (contract: ExportContract) => {
+  const forecast = inputDate(contract.PREVISAO_TERMINO_PRODUCAO);
+  const shipping = inputDate(contract.DTA_EMBARQUE_PLANEJADA);
+  return Boolean(forecast && shipping && forecast > shipping);
+};
+
+const contractHasShipmentRisk = (contract: ExportContract) => (
+  !contract.EM_EXPEDICAO
+  && Number(contract.SALDO_TOTAL || 0) > 0
+  && contractCoverage(contract) < 98
+  && (
+    contractProductionFinishesAfterShipping(contract)
+    || (!contract.PREVISAO_TERMINO_PRODUCAO && Number(contract.PRAZO_DIAS ?? 9999) <= 7)
+  )
+);
+
 const suggestedManualAddition = (product: ContractProduct) => {
   const currentManual = Math.max(0, Number(product.PESO_RESERVADO_MANUAL || 0));
   const remainingContract = Math.max(0, Number(product.SALDO_CONTRATO || 0));
@@ -1455,7 +1471,7 @@ function ContractsManagementLayout({
             {visibleContracts.map((contract) => {
               const isOpen = expanded.has(contract.SEQCONTRATO);
               const coverage = contractCoverage(contract);
-              const risk = Number(contract.PRAZO_DIAS ?? 9999) <= 7 && coverage < 98;
+              const risk = contractHasShipmentRisk(contract);
               const sortedProducts = [...contract.PRODUTOS].sort((first, second) => {
                 const values = (product: ContractProduct) => ({
                   SEQPRODUTO: product.SEQPRODUTO,
@@ -1574,7 +1590,7 @@ function OverviewAnalysisDialog({
         <DialogDescription>{meta.description}</DialogDescription>
       </DialogHeader>
       <div className="max-h-[64vh] space-y-2 overflow-y-auto pr-1">
-        {analysis === "RISK" && (atRisk.length ? atRisk.map((contract) => <div key={contract.SEQCONTRATO} className="flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50/60 p-4 sm:flex-row sm:items-center"><div className="min-w-0 flex-1"><p className="font-mono text-xs font-black text-blue-700">{contract.NROCONTRATO}</p><p className="mt-1 truncate text-sm font-black text-[#203F5D]">{contract.NOMERAZAO}</p><p className="mt-1 text-xs font-semibold text-red-800">Embarque em {formatDate(contract.DTA_EMBARQUE_PLANEJADA || contract.DTA_EMBARQUE_ERP)}, cobertura de {contractCoverage(contract).toFixed(0)}% e saldo de {formatKg(contract.SALDO_TOTAL)}.</p></div><Button type="button" size="sm" onClick={() => closeAndRun(() => onOpenContract(contract))} className="shrink-0 bg-[#173D6E] hover:bg-[#102F53]">Abrir contrato<ChevronRight className="ml-1 h-4 w-4" /></Button></div>) : <EmptyAnalysis />)}
+        {analysis === "RISK" && (atRisk.length ? atRisk.map((contract) => <div key={contract.SEQCONTRATO} className="flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50/60 p-4 sm:flex-row sm:items-center"><div className="min-w-0 flex-1"><p className="font-mono text-xs font-black text-blue-700">{contract.NROCONTRATO}</p><p className="mt-1 truncate text-sm font-black text-[#203F5D]">{contract.NOMERAZAO}</p><p className="mt-1 text-xs font-semibold text-red-800">Embarque Vértice em {formatDate(contract.DTA_EMBARQUE_PLANEJADA)}, cobertura de {contractCoverage(contract).toFixed(0)}% e saldo de {formatKg(contract.SALDO_TOTAL)}.</p></div><Button type="button" size="sm" onClick={() => closeAndRun(() => onOpenContract(contract))} className="shrink-0 bg-[#173D6E] hover:bg-[#102F53]">Abrir contrato<ChevronRight className="ml-1 h-4 w-4" /></Button></div>) : <EmptyAnalysis />)}
         {analysis === "OVERFLOW" && (overflowRows.length ? overflowRows.map(({ contract, product }) => <div key={`${contract.SEQCONTRATO}-${product.SEQPRODUTO}`} className="flex flex-col gap-3 rounded-xl border border-orange-200 bg-orange-50/60 p-4 sm:flex-row sm:items-center"><div className="min-w-0 flex-1"><p className="font-mono text-xs font-black text-blue-700">Contrato {contract.NROCONTRATO} · Produto {product.SEQPRODUTO}</p><p className="mt-1 truncate text-sm font-black text-[#203F5D]">{product.DESCRICAO}</p><p className="mt-1 text-xs font-semibold text-orange-800">Transbordo de {formatKg(product.PESO_TRANSBORDADO)}. Total alocado: {formatKg(product.PESO_ATRELADO_TOTAL)} para {formatKg(product.PESOCONTRATO)} contratados.</p></div><Button type="button" size="sm" onClick={() => closeAndRun(() => onOpenContract(contract))} className="shrink-0 bg-[#173D6E] hover:bg-[#102F53]">Abrir contrato<ChevronRight className="ml-1 h-4 w-4" /></Button></div>) : <EmptyAnalysis />)}
         {analysis === "VALIDITY" && (validityRows.length ? validityRows.map(({ item, lot }, index) => <div key={lot.CHAVE_LOTE || `${item.SEQPRODUTO}-${index}`} className="flex flex-col gap-3 rounded-xl border border-red-200 bg-red-50/60 p-4 sm:flex-row sm:items-center"><div className="min-w-0 flex-1"><p className="font-mono text-xs font-black text-blue-700">Produto {item.SEQPRODUTO}</p><p className="mt-1 truncate text-sm font-black text-[#203F5D]">{item.DESCRPRODUTO}</p><p className="mt-1 text-xs font-semibold text-red-800">{lot.SITUACAO_VALIDADE === "SEM_DATA" ? "Sem data de produção rastreável" : `Produção em ${formatDate(lot.DTAPRODUCAO)} com mais de seis meses`}. Peso retido: {formatKg(lot.PESO_LIVRE_ESTIMADO)}.</p></div><Button type="button" size="sm" onClick={() => closeAndRun(onReviewDates)} className="shrink-0 bg-[#173D6E] hover:bg-[#102F53]">Revisar lote<ChevronRight className="ml-1 h-4 w-4" /></Button></div>) : <EmptyAnalysis />)}
         {analysis === "DECISION" && (decisionProducts.length ? decisionProducts.map((item) => <div key={item.SEQPRODUTO} className="flex flex-col gap-3 rounded-xl border border-blue-200 bg-blue-50/60 p-4 sm:flex-row sm:items-center"><div className="min-w-0 flex-1"><p className="font-mono text-xs font-black text-blue-700">Produto {item.SEQPRODUTO}</p><p className="mt-1 truncate text-sm font-black text-[#203F5D]">{item.DESCRPRODUTO}</p><p className="mt-1 text-xs font-semibold text-blue-800">Estoque livre de {formatKg(item.PESO_LIVRE_VERTICE)}, demanda pendente de {formatKg(item.demand)} e próximo embarque em {formatDate(item.nextShipping)}.</p></div><Button type="button" size="sm" onClick={() => closeAndRun(() => onOpenProduct(item.SEQPRODUTO))} className="shrink-0 bg-[#173D6E] hover:bg-[#102F53]">Analisar estoque<ChevronRight className="ml-1 h-4 w-4" /></Button></div>) : <EmptyAnalysis />)}
@@ -1619,9 +1635,9 @@ function ContractRiskDialog({ contract, onClose }: { contract: ExportContract | 
   const coverage = contract ? contractCoverage(contract) : 0;
   const days = Number(contract?.PRAZO_DIAS ?? 0);
   const productionForecast = inputDate(contract?.PREVISAO_TERMINO_PRODUCAO);
-  const shippingDate = inputDate(contract?.DTA_EMBARQUE_PLANEJADA || contract?.DTA_EMBARQUE_ERP);
-  const productionFinishesBeforeShipping = Boolean(
-    productionForecast && shippingDate && productionForecast <= shippingDate,
+  const shippingDate = inputDate(contract?.DTA_EMBARQUE_PLANEJADA);
+  const productionFinishesAfterShipping = Boolean(
+    productionForecast && shippingDate && productionForecast > shippingDate,
   );
   const bottleneck = contract?.PRODUTOS.reduce<ContractProduct | null>((current, product) => (
     !current || Number(product.SALDO_CONTRATO || 0) > Number(current.SALDO_CONTRATO || 0) ? product : current
@@ -1633,32 +1649,56 @@ function ContractRiskDialog({ contract, onClose }: { contract: ExportContract | 
       : `Faltam ${days} dia(s) para o embarque.`;
 
   return <Dialog open={Boolean(contract)} onOpenChange={(open) => !open && onClose()}>
-    <DialogContent className="max-w-xl border-[#CBD8E3]">
+    <DialogContent className="max-h-[92vh] max-w-5xl overflow-y-auto border-[#CBD8E3]">
       <DialogHeader>
         <DialogTitle className="flex items-center gap-2 text-[#173D6E]"><AlertTriangle className="h-5 w-5 text-red-600" />Por que este contrato está em risco?</DialogTitle>
         <DialogDescription>{contract ? `${contract.NROCONTRATO} · ${contract.NOMERAZAO}` : "Detalhamento do risco"}</DialogDescription>
       </DialogHeader>
       {contract && <div className="space-y-4">
         <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm leading-6 text-red-950">
-          <p className="font-black">{deadlineMessage}</p>
-          <p>A cobertura atual é de <strong>{coverage.toFixed(1)}%</strong>, abaixo do mínimo operacional de 98%.</p>
+          <p className="font-black">{productionFinishesAfterShipping ? `A produção termina em ${formatDate(productionForecast)}, depois do embarque de ${formatDate(shippingDate)}.` : deadlineMessage}</p>
+          <p>A cobertura efetivamente vinculada hoje é de <strong>{coverage.toFixed(1)}%</strong>, abaixo do mínimo operacional de 98%.</p>
         </div>
         <div className="grid grid-cols-2 gap-2">
-          <SummaryValue label="Embarque" value={formatDate(contract.DTA_EMBARQUE_PLANEJADA || contract.DTA_EMBARQUE_ERP)} />
+          <SummaryValue label="Embarque Vértice" value={formatDate(contract.DTA_EMBARQUE_PLANEJADA)} />
           <SummaryValue label="Saldo pendente" value={formatKg(contract.SALDO_TOTAL)} tone="red" />
           <SummaryValue label="Peso contratado" value={formatKg(contract.PESO_TOTAL)} />
           <SummaryValue label="Cobertura" value={`${coverage.toFixed(1)}%`} tone="red" />
         </div>
         {bottleneck && <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950"><p className="font-black">Maior saldo por produto</p><p>{bottleneck.SEQPRODUTO} · {bottleneck.DESCRICAO}: <strong>{formatKg(bottleneck.SALDO_CONTRATO)}</strong> ainda pendentes.</p></div>}
-        <div className={"rounded-lg border p-3 text-xs leading-5 " + (productionFinishesBeforeShipping ? "border-blue-200 bg-blue-50 text-blue-950" : "border-[#D5E0EA] bg-[#F7F9FB] text-[#365675]")}>
-          <p className="font-black">{productionFinishesBeforeShipping ? "A produção ainda pode terminar a tempo" : "Como este alerta é calculado"}</p>
+        <div className="rounded-lg border border-[#D5E0EA] bg-[#F7F9FB] p-3 text-xs leading-5 text-[#365675]">
+          <p className="font-black">Como este alerta é calculado</p>
           {productionForecast ? (
-            <p>A conclusão da produção está prevista para <strong>{formatDate(productionForecast)}</strong>{productionFinishesBeforeShipping ? ", antes do embarque. Mesmo assim, essa previsão não entra na cobertura atual" : ". Essa previsão não entra na cobertura atual"}. O alerta considera somente o peso já expedido ou efetivamente vinculado por OP, pedido ou alocação manual.</p>
+            <p>A conclusão da produção está prevista para <strong>{formatDate(productionForecast)}</strong>. O contrato entra em risco quando essa previsão ultrapassa a data de embarque.</p>
           ) : (
-            <p>A previsão de produção não entra neste indicador. Ele considera somente o peso já expedido ou efetivamente vinculado por OP, pedido ou alocação manual.</p>
+            <p>Não foi possível calcular a conclusão. Sem previsão disponível, o alerta usa o prazo de até sete dias e a cobertura efetivamente vinculada.</p>
           )}
         </div>
-        <p className="text-xs leading-5 text-[#60758A]">O sistema marca como risco contratos com embarque em até 7 dias e cobertura inferior a 98%.</p>
+        <div className="overflow-x-auto rounded-xl border border-[#CBD8E3]">
+          <Table className="min-w-[900px]">
+            <TableHeader className="bg-[#E8EFF5]"><TableRow><TableHead>Produto</TableHead><TableHead className="text-right">Saldo do item</TableHead><TableHead className="text-right">A produzir</TableHead><TableHead className="text-right">Produção/dia</TableHead><TableHead className="text-center">Prazo produtivo</TableHead><TableHead className="text-center">Término</TableHead><TableHead>Situação</TableHead></TableRow></TableHeader>
+            <TableBody>{contract.PRODUTOS.map((product) => {
+              const productFinish = inputDate(product.PREVISAO_TERMINO);
+              const finishTimestamp = comparableDate(productFinish);
+              const shippingTimestamp = comparableDate(shippingDate);
+              const delayDays = finishTimestamp != null && shippingTimestamp != null
+                ? Math.max(0, Math.ceil((finishTimestamp - shippingTimestamp) / 86_400_000))
+                : 0;
+              const missingForecast = product.DIAS_PRODUCAO == null;
+              const late = delayDays > 0;
+              return <TableRow key={product.SEQPRODUTO} className={late ? "bg-red-50/70" : ""}>
+                <TableCell><p className="font-mono text-xs font-black text-blue-700">{product.SEQPRODUTO}</p><p className="mt-1 max-w-[260px] text-xs font-bold text-[#304D68]">{product.DESCRICAO}</p></TableCell>
+                <TableCell className="text-right text-xs font-black text-[#173D6E]">{formatKg(product.SALDO_CONTRATO)}</TableCell>
+                <TableCell className="text-right text-xs font-black text-orange-700">{missingForecast ? "—" : formatKg(product.FALTANTE_PRODUZIR)}</TableCell>
+                <TableCell className="text-right text-xs font-black text-[#173D6E]">{Number(product.PRODUCAO_DIA || 0) > 0 ? `${formatKg(product.PRODUCAO_DIA)}/dia` : "—"}</TableCell>
+                <TableCell className="text-center text-xs font-black">{missingForecast ? "Não calculado" : `${product.DIAS_PRODUCAO || 0} dia(s) útil(eis)`}</TableCell>
+                <TableCell className="text-center text-xs font-black">{formatDate(productFinish)}</TableCell>
+                <TableCell><span className={`rounded-full border px-2 py-1 text-[9px] font-black uppercase ${late ? "border-red-300 bg-red-100 text-red-800" : missingForecast ? "border-amber-300 bg-amber-50 text-amber-800" : "border-emerald-300 bg-emerald-50 text-emerald-800"}`}>{late ? `${delayDays} dia(s) após embarque` : missingForecast ? "Revisar dados" : "Dentro do prazo"}</span></TableCell>
+              </TableRow>;
+            })}</TableBody>
+          </Table>
+        </div>
+        <p className="text-xs leading-5 text-[#60758A]">Com previsão calculada, o risco ocorre quando o término da produção fica depois do embarque e a cobertura está abaixo de 98%. Sem previsão, permanece a regra de prazo de até sete dias.</p>
       </div>}
     </DialogContent>
   </Dialog>;
@@ -1686,7 +1726,7 @@ function ContractsOverview({
   const freeWeight = stock.reduce((sum, item) => sum + Number(item.PESO_LIVRE_VERTICE || 0), 0);
   const activeProductIds = new Set(contracts.flatMap((contract) => contract.PRODUTOS.filter((product) => Number(product.SALDO_CONTRATO || 0) > 0).map((product) => product.SEQPRODUTO)));
   const eligibleWithoutContract = stock.reduce((sum, item) => sum + (activeProductIds.has(item.SEQPRODUTO) ? Number(item.PESO_LIVRE_VERTICE || 0) : 0), 0);
-  const atRisk = contracts.filter((contract) => !contract.EM_EXPEDICAO && Number(contract.SALDO_TOTAL || 0) > 0 && Number(contract.PRAZO_DIAS ?? 9999) <= 7);
+  const atRisk = contracts.filter(contractHasShipmentRisk);
   const validityIssues = stock.reduce((sum, item) => sum + (item.LOTES_REVISAO || []).length, 0);
   const overflowCount = contracts.reduce((sum, contract) => sum + contract.PRODUTOS.filter((product) => Number(product.PESO_TRANSBORDADO || 0) > 0).length, 0);
   const overflowRows = contracts.flatMap((contract) => contract.PRODUTOS
@@ -1695,7 +1735,7 @@ function ContractsOverview({
   const validityRows = stock.flatMap((item) => (item.LOTES_REVISAO || [])
     .map((lot) => ({ item, lot })));
   const priorityContracts = contracts
-    .filter((contract) => Boolean(contract.DTA_EMBARQUE_PLANEJADA || contract.DTA_EMBARQUE_ERP))
+    .filter((contract) => Boolean(contract.DTA_EMBARQUE_PLANEJADA))
     .sort((first, second) => Number(first.PRAZO_DIAS ?? 9999) - Number(second.PRAZO_DIAS ?? 9999) || contractCoverage(first) - contractCoverage(second))
     .slice(0, 6);
   const decisionProducts = stock
@@ -1718,7 +1758,7 @@ function ContractsOverview({
       CONTRATADO: Number(contract.PESO_TOTAL || 0),
       SALDO: Number(contract.SALDO_TOTAL || 0),
       COBERTURA: contractCoverage(contract),
-      SITUACAO: contract.EM_EXPEDICAO ? "EM_EXPEDICAO" : contractCoverage(contract) >= 98 ? "COBERTO" : Number(contract.PRAZO_DIAS ?? 9999) <= 7 ? "RISCO" : "PARCIAL",
+      SITUACAO: contract.EM_EXPEDICAO ? "EM_EXPEDICAO" : contractCoverage(contract) >= 98 ? "COBERTO" : contractHasShipmentRisk(contract) ? "RISCO" : "PARCIAL",
     });
     return compareTableValues(value(first)[prioritySort.key], value(second)[prioritySort.key], prioritySort.direction);
   });
@@ -1740,7 +1780,7 @@ function ContractsOverview({
       <Card className="overflow-hidden border-[#CBD8E3] shadow-[0_6px_18px_rgba(23,61,110,0.06)]"><CardContent className="p-0">
         <div className="flex items-center justify-between border-b border-[#DCE5ED] px-5 py-4"><div><h2 className="text-lg font-black text-[#102F53]">Contratos prioritários</h2><p className="text-xs text-[#667B90]">Ordenados por prazo e cobertura atual</p></div><Button variant="outline" size="sm" onClick={onOpenContracts} className="border-[#AFC1D1] text-[#174A78]">Ver todos</Button></div>
         <div className="overflow-x-auto"><Table className="min-w-[760px]"><TableHeader className="bg-[#EDF3F7]"><TableRow><SortableTableHead label="Contrato / cliente" sortKey="CONTRATO" sort={prioritySort} onSort={(key) => setPrioritySort((current) => nextTableSort(current, key))} /><SortableTableHead label="Embarque" sortKey="EMBARQUE" sort={prioritySort} onSort={(key) => setPrioritySort((current) => nextTableSort(current, key))} /><SortableTableHead label="Contratado" sortKey="CONTRATADO" sort={prioritySort} onSort={(key) => setPrioritySort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Saldo" sortKey="SALDO" sort={prioritySort} onSort={(key) => setPrioritySort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Cobertura" sortKey="COBERTURA" sort={prioritySort} onSort={(key) => setPrioritySort((current) => nextTableSort(current, key))} className="w-[180px]" /><SortableTableHead label="Situação" sortKey="SITUACAO" sort={prioritySort} onSort={(key) => setPrioritySort((current) => nextTableSort(current, key))} /></TableRow></TableHeader><TableBody>
-          {sortedPriorityContracts.map((contract) => { const coverage = contractCoverage(contract); const risk = !contract.EM_EXPEDICAO && Number(contract.PRAZO_DIAS ?? 9999) <= 7 && coverage < 98; return <TableRow key={contract.SEQCONTRATO} className="hover:bg-[#F7FAFC]"><TableCell><button type="button" onClick={() => onOpenContract(contract)} className="text-left"><p className="font-mono text-xs font-black text-blue-700">{contract.NROCONTRATO}</p><p className="mt-1 max-w-[260px] truncate text-xs font-bold text-[#304D68]">{contract.NOMERAZAO}</p></button></TableCell><TableCell className="text-xs font-bold text-[#526A80]">{formatDate(contract.DTA_EMBARQUE_PLANEJADA || contract.DTA_EMBARQUE_ERP)}</TableCell><TableCell className="text-right text-xs font-black text-[#173D6E]">{formatKg(contract.PESO_TOTAL)}</TableCell><TableCell className="text-right text-xs font-black text-orange-700">{formatKg(contract.SALDO_TOTAL)}</TableCell><TableCell><div className="flex items-center gap-2"><Progress value={coverage} className={`h-2 flex-1 ${coverage >= 98 ? "[&>div]:bg-emerald-600" : risk ? "[&>div]:bg-red-500" : "[&>div]:bg-amber-500"}`} /><span className="w-10 text-right text-[10px] font-black">{coverage.toFixed(0)}%</span></div></TableCell><TableCell><span className={`rounded-full border px-2 py-1 text-[9px] font-black uppercase ${contract.EM_EXPEDICAO ? "border-cyan-200 bg-cyan-50 text-cyan-800" : coverage >= 98 ? "border-emerald-200 bg-emerald-50 text-emerald-700" : risk ? "border-red-200 bg-red-50 text-red-700" : "border-amber-200 bg-amber-50 text-amber-800"}`}>{contract.EM_EXPEDICAO ? "Em embarque" : coverage >= 98 ? "Coberto" : risk ? "Em risco" : "Parcial"}</span></TableCell></TableRow>; })}
+          {sortedPriorityContracts.map((contract) => { const coverage = contractCoverage(contract); const risk = contractHasShipmentRisk(contract); return <TableRow key={contract.SEQCONTRATO} className="hover:bg-[#F7FAFC]"><TableCell><button type="button" onClick={() => onOpenContract(contract)} className="text-left"><p className="font-mono text-xs font-black text-blue-700">{contract.NROCONTRATO}</p><p className="mt-1 max-w-[260px] truncate text-xs font-bold text-[#304D68]">{contract.NOMERAZAO}</p></button></TableCell><TableCell className="text-xs font-bold text-[#526A80]">{formatDate(contract.DTA_EMBARQUE_PLANEJADA)}</TableCell><TableCell className="text-right text-xs font-black text-[#173D6E]">{formatKg(contract.PESO_TOTAL)}</TableCell><TableCell className="text-right text-xs font-black text-orange-700">{formatKg(contract.SALDO_TOTAL)}</TableCell><TableCell><div className="flex items-center gap-2"><Progress value={coverage} className={`h-2 flex-1 ${coverage >= 98 ? "[&>div]:bg-emerald-600" : risk ? "[&>div]:bg-red-500" : "[&>div]:bg-amber-500"}`} /><span className="w-10 text-right text-[10px] font-black">{coverage.toFixed(0)}%</span></div></TableCell><TableCell><span className={`rounded-full border px-2 py-1 text-[9px] font-black uppercase ${contract.EM_EXPEDICAO ? "border-cyan-200 bg-cyan-50 text-cyan-800" : coverage >= 98 ? "border-emerald-200 bg-emerald-50 text-emerald-700" : risk ? "border-red-200 bg-red-50 text-red-700" : "border-amber-200 bg-amber-50 text-amber-800"}`}>{contract.EM_EXPEDICAO ? "Em embarque" : coverage >= 98 ? "Coberto" : risk ? "Em risco" : "Parcial"}</span></TableCell></TableRow>; })}
         </TableBody></Table></div>
       </CardContent></Card>
 

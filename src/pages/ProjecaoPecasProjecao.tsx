@@ -118,6 +118,11 @@ export default function ProjecaoPecasProjecao() {
           />
         </header>
 
+        <div className="mt-4 flex items-start gap-3 rounded-xl border border-[#7FA9C7] bg-[#E4EFF6] px-4 py-3 text-[#173D6E]">
+          <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
+          <div><p className="text-sm font-black">O que aparece nesta projeção</p><p className="mt-0.5 text-xs font-semibold leading-5 text-[#315F88]">Somente matérias-primas que ainda estão disponíveis no estoque e ainda não entraram em uma ordem de desossa. Depois que o item entra na desossa, ele deixa esta projeção e passa a aparecer no Realizado.</p></div>
+        </div>
+
         <Card className="mt-5 border-[#CBD8E3] bg-white shadow-sm">
           <CardContent className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5 xl:grid-cols-[minmax(190px,0.8fr)_minmax(190px,0.8fr)_minmax(260px,1.15fr)_auto] xl:items-end">
             <label className="space-y-1.5">

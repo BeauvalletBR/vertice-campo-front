@@ -51,6 +51,7 @@ import VisitaLocalizacaoPublica from "./pages/VisitaLocalizacaoPublica";
 import Contratos from "./pages/Contratos";
 import PlanejamentoSemanal from "./pages/PlanejamentoSemanal";
 import ProjecaoPecas from "./pages/ProjecaoPecas";
+import ProjecaoPecasConsulta from "./pages/ProjecaoPecasConsulta";
 import ProjecaoPecasProjecao from "./pages/ProjecaoPecasProjecao";
 import ProjecaoPecasConfiguracao from "./pages/ProjecaoPecasConfiguracao";
 import PedidosMi from "./pages/PedidosMi";
@@ -204,6 +205,7 @@ function ProtectedLayout() {
 
               <Route element={<ProtectedRoute {...APP_ROUTE_ACCESS.projecaoPecas} />}>
                 <Route path="/projecao-pecas" element={<ProjecaoPecas />} />
+                <Route path="/projecao-pecas/consulta" element={<ProjecaoPecasConsulta />} />
                 <Route path="/projecao-pecas/projecao" element={<ProjecaoPecasProjecao />} />
                 <Route path="/projecao-pecas/configuracao" element={<ProjecaoPecasConfiguracao />} />
               </Route>

@@ -7,6 +7,7 @@ export type TraceabilityMatrixRowKind = "input" | "product" | "discard" | "final
 
 export interface TraceabilityMatrixRow {
   id: string;
+  comparisonKey?: string;
   productId?: string;
   label: string;
   kind: TraceabilityMatrixRowKind;
@@ -49,6 +50,7 @@ export function buildTraceabilityMatrices(test: YieldTest, products: Product[]):
     const referenceWeight = calculateFlowReferenceWeight(flow, inputTotal);
     const rows: TraceabilityMatrixRow[] = [{
       id: `${flow.id}-input`,
+      comparisonKey: "input",
       label: "PESO DA ENTRADA",
       kind: "input",
       values: inputValues,
@@ -65,6 +67,7 @@ export function buildTraceabilityMatrices(test: YieldTest, products: Product[]):
       const total = sum(values);
       rows.push({
         id: `${step.id}-product`,
+        comparisonKey: `${branched && isLeafStep(flow.steps, step.id) ? "final" : "product"}|${step.productId}|${stepDepth(flow.steps, step)}`,
         productId: step.productId,
         label: productName(products, step.productId),
         kind: branched && isLeafStep(flow.steps, step.id) ? "final" : "product",
@@ -88,6 +91,7 @@ export function buildTraceabilityMatrices(test: YieldTest, products: Product[]):
         });
         rows.push({
           id: `${step.id}-discard-${discardKey}`,
+          comparisonKey: `discard|${step.productId}|${discardKey}|${stepDepth(flow.steps, step) + 1}`,
           label,
           kind: "discard",
           depth: stepDepth(flow.steps, step) + 1,
@@ -106,6 +110,7 @@ export function buildTraceabilityMatrices(test: YieldTest, products: Product[]):
       const total = sum(values);
       rows.push({
         id: `${finalStep.id}-final`,
+        comparisonKey: `final|${finalStep.productId}|${stepDepth(flow.steps, finalStep)}`,
         productId: finalStep.productId,
         label: productName(products, finalStep.productId),
         kind: "final",
