@@ -106,7 +106,7 @@ export function buildFinalizedTestReport(
     .join("");
 
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Relatório - Teste ${test.number} - ${escapeHtml(test.name)}</title><style>
-    @page{size:A4 landscape;margin:12mm}*{box-sizing:border-box}body{margin:0;color:#334155;background:#fff;font-family:Inter,Arial,sans-serif;font-size:11px;-webkit-print-color-adjust:exact;print-color-adjust:exact}.report{max-width:1320px;margin:0 auto}.brand{display:flex;align-items:center;justify-content:space-between;border-bottom:5px solid #173d6e;padding:0 0 12px}.brand-main{display:flex;align-items:center;gap:14px}.brand img{width:58px;height:52px;object-fit:contain}.brand h1{margin:0;color:#173d6e;font-size:22px}.brand p{margin:4px 0 0;color:#64748b}.report-code{text-align:right}.report-code span,.summary span,.group-heading span,.group-metrics span{display:block;color:#64748b;font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.06em}.report-code strong{display:block;margin-top:4px;color:#173d6e;font-size:16px}.summary{display:grid;grid-template-columns:repeat(6,1fr);margin:16px 0;border:1px solid #d8e2ec;border-radius:10px;overflow:hidden}.summary div,.group-metrics div{padding:11px 12px;border-right:1px solid #e2e8f0}.summary div:last-child,.group-metrics div:last-child{border-right:0}.summary strong,.group-metrics strong{display:block;margin-top:5px;color:#1e293b;font-size:12px}.summary .highlight strong,.positive{color:#16805c}.product-group{margin:0 0 18px;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden;break-inside:avoid}.group-heading{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:12px 14px;background:#f8fafc;border-bottom:1px solid #d8e2ec}.group-heading h2{margin:3px 0;color:#173d6e;font-size:16px}.group-heading p{margin:0;color:#64748b}.group-yield{text-align:right}.group-yield strong{display:block;margin-top:3px;color:#16805c;font-size:18px}.group-metrics{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid #d8e2ec}.group-metrics div{padding:9px 12px}table{width:100%;border-collapse:collapse;font-size:10px}th{height:38px;padding:8px 10px;color:#334155;background:#f8fafc;border-bottom:1px solid #cbd5e1;font-size:9px;text-align:left;text-transform:uppercase}td{padding:9px 10px;border-bottom:1px solid #e2e8f0;vertical-align:top}tbody tr:last-child td{border-bottom:0}.number{text-align:right;white-space:nowrap}.negative{color:#b4232c}.footer{display:flex;justify-content:space-between;margin-top:8px;padding-top:9px;border-top:1px solid #cbd5e1;color:#64748b;font-size:9px}@media print{.report{max-width:none}}
+    @page{size:A4 landscape;margin:12mm}*{box-sizing:border-box}body{margin:0;color:#334155;background:#fff;font-family:Inter,Arial,sans-serif;font-size:11px;-webkit-print-color-adjust:exact;print-color-adjust:exact}.report{max-width:1320px;margin:0 auto}.brand{display:flex;align-items:center;justify-content:space-between;border-bottom:5px solid #173d6e;padding:0 0 12px}.brand-main{display:flex;align-items:center;gap:14px}.brand img{width:58px;height:52px;object-fit:contain}.brand h1{margin:0;color:#173d6e;font-size:22px}.brand p{margin:4px 0 0;color:#64748b}.report-code{text-align:right}.report-code span,.summary span,.group-heading span,.group-metrics span{display:block;color:#64748b;font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.06em}.report-code strong{display:block;margin-top:4px;color:#173d6e;font-size:16px}.summary{display:grid;grid-template-columns:repeat(6,1fr);margin:16px 0;border:1px solid #d8e2ec;border-radius:10px;overflow:hidden}.summary div,.group-metrics div{padding:11px 12px;border-right:1px solid #e2e8f0}.summary div:last-child,.group-metrics div:last-child{border-right:0}.summary strong,.group-metrics strong{display:block;margin-top:5px;color:#1e293b;font-size:12px}.summary .highlight strong,.positive{color:#16805c}.observation{margin:-6px 0 16px;padding:10px 12px;border:1px solid #d8e2ec;border-radius:9px;background:#f8fafc}.observation span{display:block;color:#64748b;font-size:9px;font-weight:800;text-transform:uppercase}.observation p{margin:5px 0 0;white-space:pre-wrap;color:#334155}.product-group{margin:0 0 18px;border:1px solid #cbd5e1;border-radius:10px;overflow:hidden;break-inside:avoid}.group-heading{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:12px 14px;background:#f8fafc;border-bottom:1px solid #d8e2ec}.group-heading h2{margin:3px 0;color:#173d6e;font-size:16px}.group-heading p{margin:0;color:#64748b}.group-yield{text-align:right}.group-yield strong{display:block;margin-top:3px;color:#16805c;font-size:18px}.group-metrics{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid #d8e2ec}.group-metrics div{padding:9px 12px}table{width:100%;border-collapse:collapse;font-size:10px}th{height:38px;padding:8px 10px;color:#334155;background:#f8fafc;border-bottom:1px solid #cbd5e1;font-size:9px;text-align:left;text-transform:uppercase}td{padding:9px 10px;border-bottom:1px solid #e2e8f0;vertical-align:top}tbody tr:last-child td{border-bottom:0}.number{text-align:right;white-space:nowrap}.negative{color:#b4232c}.footer{display:flex;justify-content:space-between;margin-top:8px;padding-top:9px;border-top:1px solid #cbd5e1;color:#64748b;font-size:9px}@media print{.report{max-width:none}}
   </style></head><body><main class="report">
     <header class="brand"><div class="brand-main"><img src="${escapeHtml(logoUrl)}" alt="Beauvallet"><div><h1>Relatório de Teste de Rendimento</h1><p>${escapeHtml(test.name || `Teste ${test.number}`)}</p></div></div><div class="report-code"><span>Identificação</span><strong>Teste ${test.number}</strong></div></header>
     <section class="summary">
@@ -117,6 +117,7 @@ export function buildFinalizedTestReport(
       <div><span>Peso final somado</span><strong>${formatWeight(finalWeight)}</strong></div>
       <div class="highlight"><span>Rendimento final</span><strong>${formatPercent(finalYield)}</strong></div>
     </section>
+    <section class="observation"><span>Observação geral do teste</span><p>${escapeHtml(test.observation?.trim() || "Sem observação")}</p></section>
     ${groups}
     <footer class="footer"><span>Finalizado por ${escapeHtml(test.finalizedBy || test.updatedBy)} em ${formatDateTime(test.finalizedAt || test.updatedAt)}</span><span>Relatório gerado em ${formatDateTime(new Date().toISOString())}</span></footer>
   </main><script>window.addEventListener("load",()=>setTimeout(()=>window.print(),250));</script></body></html>`;
@@ -485,7 +486,21 @@ export async function exportFinalizedTestReport(
     doc.text(doc.splitTextToSize(value, summaryWidth - 6)[0] || "—", x + 3, 49);
   });
 
-  let cursorY = 61;
+  const observationLines = doc.splitTextToSize(test.observation?.trim() || "Sem observação", contentWidth - 8);
+  const observationHeight = Math.max(16, 10 + observationLines.length * 4);
+  doc.setFillColor(248, 250, 252);
+  doc.setDrawColor(216, 226, 236);
+  doc.roundedRect(margin, 59, contentWidth, observationHeight, 1.5, 1.5, "FD");
+  doc.setTextColor(96, 117, 138);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(6.5);
+  doc.text("OBSERVAÇÃO GERAL DO TESTE", margin + 4, 64);
+  doc.setTextColor(51, 65, 85);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8);
+  doc.text(observationLines, margin + 4, 69);
+
+  let cursorY = 59 + observationHeight + 7;
   const newPage = () => {
     doc.addPage();
     drawPageHeader(true);

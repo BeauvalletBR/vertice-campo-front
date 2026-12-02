@@ -1091,6 +1091,12 @@
 .yield-module .trace-final-card small { color: #57766a; font-size: 9px; }
 .yield-module .trace-piece-footer { width: min(820px, 100%); display: flex; justify-content: space-between; gap: 10px; margin: 14px auto 0; }
 .yield-module .trace-piece-footer .trace-complete-piece { min-width: 190px; }
+.yield-module .test-final-observation { width: min(820px, 100%); display: grid; gap: 7px; margin: 12px auto 0; padding: 14px; border: 1px solid #c7d5e2; border-radius: 12px; background: #f8fafc; }
+.yield-module .step-card > .test-final-observation { width: 100%; margin-top: 12px; }
+.yield-module .test-final-observation span { color: #173d6e; font-size: 12px; font-weight: 800; }
+.yield-module .test-final-observation textarea { width: 100%; min-height: 88px; resize: vertical; border: 1px solid #b9cad9; border-radius: 9px; padding: 10px 12px; background: #fff; color: #203448; font-size: 13px; line-height: 1.45; outline: 0; }
+.yield-module .test-final-observation textarea:focus { border-color: #1b58a0; box-shadow: 0 0 0 3px rgba(27,88,160,.1); }
+.yield-module .test-final-observation small { justify-self: end; color: #71869a; font-size: 10px; }
 .yield-module .flow-editor { border: 1px solid var(--line); border-radius: 12px; padding: 17px; background: #fbfcfe; }
 .yield-module .flow-editor > header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
 .yield-module .flow-editor > header > div { display: flex; flex-direction: column; gap: 3px; }

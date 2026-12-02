@@ -225,6 +225,7 @@ export const testService = {
       ),
       groupProductId: flows[0]?.rootProductId || "",
       status: initialStatus,
+      observation: before?.observation || "",
       flows,
       steps: flows[0]?.steps || [],
       currentStepIndex: flows[0]?.currentStepIndex || 0,
@@ -312,6 +313,7 @@ export const testService = {
       discards: TestDiscard[];
     },
     confirm = false,
+    testObservation?: string,
   ) {
     const before = await rendimentoApi.getTest(id);
     const targetFlow = before.flows.find((flow) => flow.id === flowId);
@@ -395,6 +397,7 @@ export const testService = {
       syncLegacy({
         ...before,
         status: "EM_EXECUCAO",
+        observation: testObservation === undefined ? before.observation : testObservation.trim(),
         flows,
         startedBy: before.startedBy,
         startedAt: before.startedAt,
@@ -538,6 +541,7 @@ export const testService = {
         discards: TestDiscard[];
       }>;
     }>,
+    testObservation?: string,
   ) {
     const before = await rendimentoApi.getTest(id);
     const targetFlow = before.flows.find((flow) => flow.id === flowId)
@@ -625,6 +629,7 @@ export const testService = {
     const saved = await rendimentoApi.saveTest(syncLegacy({
       ...before,
       status: "EM_EXECUCAO",
+      observation: testObservation === undefined ? before.observation : testObservation.trim(),
       flows,
       updatedAt: now,
     }), false);

@@ -161,8 +161,17 @@ export async function exportTraceabilityPdf(test: YieldTest, products: Product[]
     doc.setFontSize(8);
     doc.text(`Teste ${test.number} · ${formatDate(test.date)}`, 12, 27);
 
+    const observationLines = doc.splitTextToSize(test.observation?.trim() || "Sem observação", doc.internal.pageSize.getWidth() - 30);
+    doc.setTextColor(23, 61, 110);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.text("Observação geral do teste", 12, 33);
+    doc.setTextColor(62, 82, 101);
+    doc.setFont("helvetica", "normal");
+    doc.text(observationLines, 12, 38);
+
     autoTable(doc, {
-      startY: 33,
+      startY: 41 + observationLines.length * 3.5,
       head: [["Produto / descarte", ...matrix.pieceOrders.map(String), "Total", "Rendimento"]],
       body: matrix.rows.map((row) => [
         `${"     ".repeat(row.depth || 0)}${row.kind === "discard" ? "└  " : row.depth ? "↳  " : ""}${row.label}`,
@@ -236,7 +245,11 @@ export async function exportTraceabilityExcel(test: YieldTest, products: Product
     worksheet.getCell(2, 1).value = `${test.name || `Teste ${test.number}`} | ${matrix.title} | ${formatDate(test.date)}`;
     worksheet.getCell(2, 1).font = { name: "Arial", size: 10, bold: true, color: { argb: "FF173D6E" } };
 
-    worksheet.addRow([]);
+    worksheet.mergeCells(3, 1, 3, lastColumn);
+    worksheet.getCell(3, 1).value = `Observação geral: ${test.observation?.trim() || "Sem observação"}`;
+    worksheet.getCell(3, 1).font = { name: "Arial", size: 9, italic: true, color: { argb: "FF526A80" } };
+    worksheet.getCell(3, 1).alignment = { vertical: "middle", wrapText: true };
+    worksheet.getRow(3).height = 30;
     worksheet.addRow(["Produto / descarte", ...columns.map((column) => `Peça ${column.order}`), "Total", "Rendimento"]);
     const header = worksheet.getRow(4);
     header.font = { name: "Arial", size: 10, bold: true, color: { argb: "FFFFFFFF" } };

@@ -78,6 +78,7 @@ export function TraceableExecutionPage({ testId, onNavigate }: { testId?: string
   const [pieceOrder, setPieceOrder] = useState(pieces[0]?.order || 1);
   const [drafts, setDrafts] = useState<Record<string, TraceDraft>>({});
   const [message, setMessage] = useState("");
+  const [testObservation, setTestObservation] = useState(test?.observation || "");
   const [savingStepId, setSavingStepId] = useState("");
   const [balanceIssue, setBalanceIssue] = useState<BranchBalanceIssue | null>(null);
   const autoSaveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
@@ -447,7 +448,7 @@ export function TraceableExecutionPage({ testId, onNavigate }: { testId?: string
     try {
       await saveQueue.current.catch(() => undefined);
       let saved = finalizingTest
-        ? await testService.saveTracePiecesBatch(test.id, flow.id, flow.rootProductId, pieceBatches)
+        ? await testService.saveTracePiecesBatch(test.id, flow.id, flow.rootProductId, pieceBatches, testObservation)
         : await testService.saveTracePieceBatch(
             test.id,
             flow.id,
@@ -584,5 +585,6 @@ export function TraceableExecutionPage({ testId, onNavigate }: { testId?: string
       </div>}
     </Modal>
     <footer className="trace-piece-footer"><Button variant="ghost" disabled={pieceOrder === pieces[0]?.order || Boolean(savingStepId)} onClick={() => setPieceOrder((order) => Math.max(pieces[0]?.order || 1, order - 1))}><ArrowLeft size={15} /> Peça anterior</Button><Button className={`trace-complete-piece ${currentPieceValid ? "ready" : ""}`} disabled={Boolean(savingStepId)} onClick={() => void completePiece()}><Save size={15} /> {savingStepId ? "Finalizando..." : isLastVisiblePiece || isLastTestPiece ? "Finalizar teste" : "Concluir peça"}</Button><Button variant="secondary" disabled={pieceOrder === pieces.at(-1)?.order || Boolean(savingStepId)} onClick={() => setPieceOrder((order) => Math.min(pieces.at(-1)?.order || order, order + 1))}>Próxima peça <ArrowRight size={15} /></Button></footer>
+    {(isLastVisiblePiece || isLastTestPiece) && <label className="test-final-observation"><span>Observação geral do teste</span><textarea maxLength={2000} rows={4} value={testObservation} onChange={(event) => setTestObservation(event.target.value)} placeholder="Registre uma observação sobre o teste inteiro (opcional)" /><small>{testObservation.length}/2000 caracteres</small></label>}
   </>;
 }

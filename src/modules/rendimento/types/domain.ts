@@ -152,6 +152,7 @@ export interface YieldTest extends AuditFields {
   averageWeightKg: number;
   groupProductId: string;
   status: TestStatus;
+  observation?: string;
   flows: TestFlow[];
   steps: TestStep[];
   currentStepIndex: number;

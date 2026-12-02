@@ -120,10 +120,10 @@ const releasedOldStockWeight = (item: ContractStock) => Math.min(
 const inputDate = (value: string | null | undefined) =>
   value ? String(value).slice(0, 10) : "";
 
-const contractProductionFinishesAfterShipping = (contract: ExportContract) => {
+const contractProductionFinishesAtOrAfterShipping = (contract: ExportContract) => {
   const forecast = inputDate(contract.PREVISAO_TERMINO_PRODUCAO);
   const shipping = inputDate(contract.DTA_EMBARQUE_PLANEJADA);
-  return Boolean(forecast && shipping && forecast > shipping);
+  return Boolean(forecast && shipping && forecast >= shipping);
 };
 
 const contractHasShipmentRisk = (contract: ExportContract) => (
@@ -131,7 +131,7 @@ const contractHasShipmentRisk = (contract: ExportContract) => (
   && Number(contract.SALDO_TOTAL || 0) > 0
   && contractCoverage(contract) < 98
   && (
-    contractProductionFinishesAfterShipping(contract)
+    contractProductionFinishesAtOrAfterShipping(contract)
     || (!contract.PREVISAO_TERMINO_PRODUCAO && Number(contract.PRAZO_DIAS ?? 9999) <= 7)
   )
 );
@@ -1636,8 +1636,11 @@ function ContractRiskDialog({ contract, onClose }: { contract: ExportContract | 
   const days = Number(contract?.PRAZO_DIAS ?? 0);
   const productionForecast = inputDate(contract?.PREVISAO_TERMINO_PRODUCAO);
   const shippingDate = inputDate(contract?.DTA_EMBARQUE_PLANEJADA);
-  const productionFinishesAfterShipping = Boolean(
-    productionForecast && shippingDate && productionForecast > shippingDate,
+  const productionFinishesAtOrAfterShipping = Boolean(
+    productionForecast && shippingDate && productionForecast >= shippingDate,
+  );
+  const productionFinishesOnShippingDate = Boolean(
+    productionForecast && shippingDate && productionForecast === shippingDate,
   );
   const bottleneck = contract?.PRODUTOS.reduce<ContractProduct | null>((current, product) => (
     !current || Number(product.SALDO_CONTRATO || 0) > Number(current.SALDO_CONTRATO || 0) ? product : current
@@ -1656,7 +1659,11 @@ function ContractRiskDialog({ contract, onClose }: { contract: ExportContract | 
       </DialogHeader>
       {contract && <div className="space-y-4">
         <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm leading-6 text-red-950">
-          <p className="font-black">{productionFinishesAfterShipping ? `A produção termina em ${formatDate(productionForecast)}, depois do embarque de ${formatDate(shippingDate)}.` : deadlineMessage}</p>
+          <p className="font-black">{productionFinishesAtOrAfterShipping
+            ? productionFinishesOnShippingDate
+              ? `A produção termina em ${formatDate(productionForecast)}, na mesma data do embarque. Não há margem para o carregamento.`
+              : `A produção termina em ${formatDate(productionForecast)}, depois do embarque de ${formatDate(shippingDate)}.`
+            : deadlineMessage}</p>
           <p>A cobertura efetivamente vinculada hoje é de <strong>{coverage.toFixed(1)}%</strong>, abaixo do mínimo operacional de 98%.</p>
         </div>
         <div className="grid grid-cols-2 gap-2">
@@ -1669,7 +1676,7 @@ function ContractRiskDialog({ contract, onClose }: { contract: ExportContract | 
         <div className="rounded-lg border border-[#D5E0EA] bg-[#F7F9FB] p-3 text-xs leading-5 text-[#365675]">
           <p className="font-black">Como este alerta é calculado</p>
           {productionForecast ? (
-            <p>A conclusão da produção está prevista para <strong>{formatDate(productionForecast)}</strong>. O contrato entra em risco quando essa previsão ultrapassa a data de embarque.</p>
+            <p>A conclusão da produção está prevista para <strong>{formatDate(productionForecast)}</strong>. O contrato entra em risco quando essa previsão ocorre na mesma data do embarque ou depois dela.</p>
           ) : (
             <p>Não foi possível calcular a conclusão. Sem previsão disponível, o alerta usa o prazo de até sete dias e a cobertura efetivamente vinculada.</p>
           )}
@@ -1681,24 +1688,25 @@ function ContractRiskDialog({ contract, onClose }: { contract: ExportContract | 
               const productFinish = inputDate(product.PREVISAO_TERMINO);
               const finishTimestamp = comparableDate(productFinish);
               const shippingTimestamp = comparableDate(shippingDate);
-              const delayDays = finishTimestamp != null && shippingTimestamp != null
-                ? Math.max(0, Math.ceil((finishTimestamp - shippingTimestamp) / 86_400_000))
-                : 0;
+              const differenceDays = finishTimestamp != null && shippingTimestamp != null
+                ? Math.ceil((finishTimestamp - shippingTimestamp) / 86_400_000)
+                : null;
               const missingForecast = product.DIAS_PRODUCAO == null;
-              const late = delayDays > 0;
-              return <TableRow key={product.SEQPRODUTO} className={late ? "bg-red-50/70" : ""}>
+              const deadlineConflict = differenceDays != null && differenceDays >= 0;
+              const late = differenceDays != null && differenceDays > 0;
+              return <TableRow key={product.SEQPRODUTO} className={deadlineConflict ? "bg-red-50/70" : ""}>
                 <TableCell><p className="font-mono text-xs font-black text-blue-700">{product.SEQPRODUTO}</p><p className="mt-1 max-w-[260px] text-xs font-bold text-[#304D68]">{product.DESCRICAO}</p></TableCell>
                 <TableCell className="text-right text-xs font-black text-[#173D6E]">{formatKg(product.SALDO_CONTRATO)}</TableCell>
                 <TableCell className="text-right text-xs font-black text-orange-700">{missingForecast ? "—" : formatKg(product.FALTANTE_PRODUZIR)}</TableCell>
                 <TableCell className="text-right text-xs font-black text-[#173D6E]">{Number(product.PRODUCAO_DIA || 0) > 0 ? `${formatKg(product.PRODUCAO_DIA)}/dia` : "—"}</TableCell>
                 <TableCell className="text-center text-xs font-black">{missingForecast ? "Não calculado" : `${product.DIAS_PRODUCAO || 0} dia(s) útil(eis)`}</TableCell>
                 <TableCell className="text-center text-xs font-black">{formatDate(productFinish)}</TableCell>
-                <TableCell><span className={`rounded-full border px-2 py-1 text-[9px] font-black uppercase ${late ? "border-red-300 bg-red-100 text-red-800" : missingForecast ? "border-amber-300 bg-amber-50 text-amber-800" : "border-emerald-300 bg-emerald-50 text-emerald-800"}`}>{late ? `${delayDays} dia(s) após embarque` : missingForecast ? "Revisar dados" : "Dentro do prazo"}</span></TableCell>
+                <TableCell><span className={`rounded-full border px-2 py-1 text-[9px] font-black uppercase ${deadlineConflict ? "border-red-300 bg-red-100 text-red-800" : missingForecast ? "border-amber-300 bg-amber-50 text-amber-800" : "border-emerald-300 bg-emerald-50 text-emerald-800"}`}>{late ? `${differenceDays} dia(s) após embarque` : deadlineConflict ? "Mesmo dia do embarque" : missingForecast ? "Revisar dados" : "Dentro do prazo"}</span></TableCell>
               </TableRow>;
             })}</TableBody>
           </Table>
         </div>
-        <p className="text-xs leading-5 text-[#60758A]">Com previsão calculada, o risco ocorre quando o término da produção fica depois do embarque e a cobertura está abaixo de 98%. Sem previsão, permanece a regra de prazo de até sete dias.</p>
+        <p className="text-xs leading-5 text-[#60758A]">Com previsão calculada, o risco ocorre quando o término da produção fica na mesma data do embarque ou depois dela e a cobertura está abaixo de 98%. Sem previsão, permanece a regra de prazo de até sete dias.</p>
       </div>}
     </DialogContent>
   </Dialog>;

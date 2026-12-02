@@ -20,6 +20,15 @@ const parseDate = (value: string | null | undefined) => {
   return new Date(year, month - 1, day, 12, 0, 0);
 };
 
+const productionAgeMonths = (value: string | null | undefined, reference = new Date()) => {
+  const productionDate = parseDate(value);
+  if (!productionDate) return null;
+  let months = (reference.getFullYear() - productionDate.getFullYear()) * 12
+    + reference.getMonth() - productionDate.getMonth();
+  if (reference.getDate() < productionDate.getDate()) months -= 1;
+  return Math.max(0, months);
+};
+
 const isoWeek = (value: string | null | undefined) => {
   const date = parseDate(value);
   if (!date) return null;
@@ -392,7 +401,6 @@ export async function exportContractsPlanningToExcel({
     { header: "RESERVADO EM PEDIDO", key: "pedido", width: 22 },
     { header: "ALOCADO MANUAL", key: "manual", width: 19 },
     { header: "LIVRE PARA ALOCAR", key: "livre", width: 20 },
-    { header: "ESTOQUE SEM VENDA", key: "semVenda", width: 21 },
     { header: "PRODUÇÃO MAIS ANTIGA", key: "antiga", width: 23 },
     { header: "PRODUÇÃO MAIS RECENTE", key: "recente", width: 23 },
   ];
@@ -415,18 +423,17 @@ export async function exportContractsPlanningToExcel({
         pedido: asNumber(item.PESO_RESERVADO_PEDIDO_LIQUIDO ?? item.PESO_RESERVADO_PEDIDO),
         manual: asNumber(item.PESO_RESERVADO_VERTICE),
         livre: asNumber(item.PESO_LIVRE_VERTICE),
-        semVenda: asNumber(item.ESTOQUE_SEM_VENDA),
         antiga: parseDate(item.DTA_PRODUCAO_MAIS_ANTIGA),
         recente: parseDate(item.DTA_PRODUCAO_MAIS_RECENTE),
       });
       row.font = { name: "Arial", size: 9 };
       row.eachCell({ includeEmpty: true }, (cell, column) => {
         cell.border = border;
-        if (column >= 3 && column <= 8) cell.numFmt = '#,##0.000 "kg"';
-        if (column >= 9) cell.numFmt = "dd/mm/yyyy";
+        if (column >= 3 && column <= 7) cell.numFmt = '#,##0.000 "kg"';
+        if (column >= 8) cell.numFmt = "dd/mm/yyyy";
       });
     });
-  withoutSaleSheet.autoFilter = `A1:J${Math.max(1, withoutSaleSheet.rowCount)}`;
+  withoutSaleSheet.autoFilter = `A1:I${Math.max(1, withoutSaleSheet.rowCount)}`;
 
   const reviewSheet = workbook.addWorksheet("ITENS A DEFINIR", {
     views: [{ state: "frozen", ySplit: 1, activeCell: "A2", showGridLines: false }],
@@ -436,6 +443,7 @@ export async function exportContractsPlanningToExcel({
     { header: "DESCRIÇÃO", key: "descricao", width: 48 },
     { header: "LOTE", key: "lote", width: 22 },
     { header: "DATA DE PRODUÇÃO", key: "producao", width: 21 },
+    { header: "MESES DE PROD", key: "mesesProducao", width: 17 },
     { header: "PESO LIVRE", key: "peso", width: 18 },
     { header: "SITUAÇÃO", key: "situacao", width: 22 },
     { header: "DECISÃO", key: "decisao", width: 20 },
@@ -457,6 +465,7 @@ export async function exportContractsPlanningToExcel({
         descricao: item.DESCRPRODUTO,
         lote: lot.LOTE || lot.CHAVE_LOTE || "Sem identificação",
         producao: parseDate(lot.DTAPRODUCAO),
+        mesesProducao: productionAgeMonths(lot.DTAPRODUCAO),
         peso: asNumber(lot.PESO_LIVRE_ESTIMADO ?? lot.PESO_DISPONIVEL_ESTIMADO),
         situacao: lot.SITUACAO_VALIDADE || "A definir",
         decisao: lot.DECISAO_LOTE || "A definir",
@@ -466,10 +475,12 @@ export async function exportContractsPlanningToExcel({
       row.font = { name: "Arial", size: 9 };
       row.eachCell({ includeEmpty: true }, (cell) => { cell.border = border; });
       row.getCell(4).numFmt = "dd/mm/yyyy";
-      row.getCell(5).numFmt = '#,##0.000 "kg"';
-      row.getCell(8).numFmt = "dd/mm/yyyy";
+      row.getCell(5).numFmt = "0";
+      row.getCell(5).alignment = { horizontal: "center", vertical: "middle" };
+      row.getCell(6).numFmt = '#,##0.000 "kg"';
+      row.getCell(9).numFmt = "dd/mm/yyyy";
     });
-  reviewSheet.autoFilter = `A1:I${Math.max(1, reviewSheet.rowCount)}`;
+  reviewSheet.autoFilter = `A1:J${Math.max(1, reviewSheet.rowCount)}`;
 
   const buffer = await workbook.xlsx.writeBuffer();
   const blob = new Blob([buffer], { type: workbookMimeType });

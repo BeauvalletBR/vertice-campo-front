@@ -264,6 +264,7 @@ export const mapYieldTest = (row: ApiRow): YieldTest => {
     averageWeightKg: asNumber(row.PESO_MEDIO_ENTRADA),
     groupProductId: first?.rootProductId || "",
     status: asString(row.STATUS) as YieldTest["status"],
+    observation: asOptionalString(row.OBSERVACAO) || "",
     flows,
     steps: first?.steps || [],
     currentStepIndex: first?.currentStepIndex || 0,
@@ -301,6 +302,7 @@ const testPayload = (test: YieldTest) => ({
   modo_execucao: test.executionMode === "traceable" ? "RASTREAVEL" : "CONSOLIDADO",
   peso_total_cache: test.inputTotalWeightKg,
   status: test.status,
+  observacao: test.observation?.trim() || null,
   versao: test.version || undefined,
   pesos_entrada: (test.inputPieceWeightsKg || []).map((peso, index) => ({
     ordem: index + 1,

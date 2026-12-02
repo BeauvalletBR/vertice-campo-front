@@ -76,6 +76,7 @@ export function ExecutionPage({
   const [manualName, setManualName] = useState("");
   const [manualWeight, setManualWeight] = useState("");
   const [message, setMessage] = useState("");
+  const [testObservation, setTestObservation] = useState(test?.observation || "");
   const [saving, setSaving] = useState(false);
   const discardIdCounter = useRef(0);
   const stepDraft = JSON.stringify({
@@ -134,6 +135,10 @@ export function ExecutionPage({
   const editingReopenedTest = Boolean(test?.reopenedAt);
   const editingCompletedFlow =
     flow?.status === "FINALIZADO" && test?.status === "EM_EXECUCAO";
+  const willFinalizeTest = Boolean(
+    isLastOperation
+    && test?.flows.every((item) => item.id === flow?.id || item.status === "FINALIZADO"),
+  );
   const weightEditable =
     editingReopenedTest || editingCompletedFlow || !step?.confirmed;
   const basePieceWeights =
@@ -231,6 +236,7 @@ export function ExecutionPage({
           discards: calculatedDiscards,
         },
         true,
+        willFinalizeTest ? testObservation : undefined,
       );
       await refreshTests();
       if (updated.status === "FINALIZADO") {
@@ -720,6 +726,7 @@ export function ExecutionPage({
               )}
             </Button>
           </footer>
+          {willFinalizeTest && <label className="test-final-observation"><span>Observação geral do teste</span><textarea maxLength={2000} rows={4} value={testObservation} onChange={(event) => setTestObservation(event.target.value)} placeholder="Registre uma observação sobre o teste inteiro (opcional)" /><small>{testObservation.length}/2000 caracteres</small></label>}
         </section>
         <aside className="calculation-card">
           <header>
