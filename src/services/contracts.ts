@@ -218,6 +218,36 @@ export interface SpreadsheetImportResult {
   DATAS: Array<{ NROCONTRATO: string; SEQCONTRATO?: number; DATA_ATUAL?: string | null; DATA_IMPORTADA?: string | null; SITUACAO: string }>;
 }
 
+export interface ContractEmailModel {
+  ID_MODELO: number;
+  NOME: string;
+  PARA: string[];
+  CC: string[];
+  CCO: string[];
+  ASSUNTO: string;
+  CORPO_HTML: string;
+  PADRAO: boolean;
+  ATIVO: boolean;
+  VERSAO: number;
+  CRIADO_EM?: string | null;
+  CRIADO_POR_NOME?: string | null;
+  ATUALIZADO_EM?: string | null;
+  ATUALIZADO_POR_NOME?: string | null;
+}
+
+export interface ContractEmailModelPayload {
+  id_modelo?: number | null;
+  nome: string;
+  para: string[];
+  cc: string[];
+  cco: string[];
+  assunto: string;
+  corpo_html: string;
+  padrao: boolean;
+  ativo: boolean;
+  versao?: number | null;
+}
+
 let contractsPanelCache: ContractsPanelResponse | null = null;
 let contractsPanelCacheToken: string | null = null;
 let contractsPanelPromise: Promise<ContractsPanelResponse> | null = null;
@@ -296,6 +326,20 @@ export const contractsApi = {
     const result = await parseResponse<SpreadsheetImportResult>(await fetch(getBackendUrl(`/contratos/importacao/planilha?aplicar=${apply}`), { method: "POST", headers, body: file }));
     if (apply) clearPanelCache();
     return result;
+  },
+  listEmailModels: () => request<{ configurado: boolean; modelos: ContractEmailModel[] }>("/contratos/email/modelos"),
+  saveEmailModel: (payload: ContractEmailModelPayload) => request<{ success: boolean; message: string; id_modelo: number }>("/contratos/email/modelos", { method: "POST", body: JSON.stringify(payload) }),
+  deleteEmailModel: (id: number, versao?: number | null) => request<{ success: boolean; message: string }>(`/contratos/email/modelos/${id}${versao == null ? "" : `?versao=${versao}`}`, { method: "DELETE" }),
+  sendContractsEmail: async (payload: { arquivo: Blob; nomeArquivo: string; para: string[]; cc: string[]; cco: string[]; assunto: string; corpoHtml: string; idModelo?: number | null }) => {
+    const form = new FormData();
+    form.append("arquivo", payload.arquivo, payload.nomeArquivo);
+    form.append("para", JSON.stringify(payload.para));
+    form.append("cc", JSON.stringify(payload.cc));
+    form.append("cco", JSON.stringify(payload.cco));
+    form.append("assunto", payload.assunto);
+    form.append("corpo_html", payload.corpoHtml);
+    if (payload.idModelo != null) form.append("id_modelo", String(payload.idModelo));
+    return parseResponse<{ success: boolean; message: string; id_solicitacao: string; quantidade_destinatarios: number }>(await fetch(getBackendUrl("/contratos/email/enviar"), { method: "POST", headers: getAuthHeaders(false), body: form }));
   },
   setDisregarded: (payload: { seqcontrato: number; desconsiderado: boolean; observacao?: string | null; versao: number | null }) => request<{ success: boolean; message: string }>("/contratos/desconsiderar", { method: "PUT", body: JSON.stringify(payload) }),
   saveReservation: (payload: { seqcontrato: number; seqproduto: number; peso_reservado: number; versao: number | null }) => request<{ success: boolean; message: string }>("/contratos/reserva", { method: "PUT", body: JSON.stringify(payload) }),

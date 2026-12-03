@@ -9,6 +9,7 @@ import {
   CalendarDays,
   CalendarPlus,
   CalendarRange,
+  Check,
   CircleDollarSign,
   ChevronDown,
   ChevronLeft,
@@ -306,6 +307,7 @@ interface PlanningTotals {
   bulls: number;
   china: number;
   agrotools: number;
+  uk: number;
   daysWithAnimals: number;
   averageHeadsPerDay: number;
   averageArrobas: number;
@@ -314,6 +316,7 @@ interface PlanningTotals {
   bullsPercent: number;
   chinaPercent: number;
   agrotoolsPercent: number;
+  ukPercent: number;
 }
 
 interface PlanningDaySubtotal {
@@ -323,6 +326,7 @@ interface PlanningDaySubtotal {
   curral: number;
   china: number;
   agrotools: number;
+  uk: number;
 }
 
 interface PlanningViewState {
@@ -725,6 +729,11 @@ const getOrderTotal = (row: EscalaLinha) => {
   return total > 0 ? total : toNumber(row.QTD_VACA) + toNumber(row.QTD_BOI);
 };
 
+const isUkPlanningRecord = (row: EscalaLinha) =>
+  row.UK === true ||
+  Number(row.UK) === 1 ||
+  String(row.UK ?? "").trim().toUpperCase() === "S";
+
 const getChinaPlannedTotal = (row: EscalaLinha) =>
   toNumber(row.QTD_CHINA_VACA) + toNumber(row.QTD_CHINA_BOI);
 
@@ -744,6 +753,7 @@ const calculatePlanningDaySubtotal = (
       accumulator.quantity += item.quantity;
       accumulator.china += getDisplayedChinaQuantity(item);
       accumulator.agrotools += item.agrotoolsQuantity;
+      if (isUkPlanningRecord(item.row)) accumulator.uk += item.quantity;
 
       return accumulator;
     },
@@ -751,6 +761,7 @@ const calculatePlanningDaySubtotal = (
       quantity: 0,
       china: 0,
       agrotools: 0,
+      uk: 0,
     },
   );
 
@@ -764,6 +775,7 @@ const calculatePlanningDaySubtotal = (
     ),
     china: subtotal.china,
     agrotools: subtotal.agrotools,
+    uk: subtotal.uk,
   };
 };
 
@@ -947,6 +959,7 @@ const calculateTotals = (
       totals.bulls += toNumber(row.QTD_BOI);
       totals.china += getChinaPlannedTotal(row);
       totals.agrotools += getAgrotoolsPlannedTotal(row);
+      if (isUkPlanningRecord(row)) totals.uk += total;
 
       const day = row.DATA_ABATE?.split("T")[0];
       if (day && total > 0) daysWithAnimals.add(day);
@@ -963,6 +976,7 @@ const calculateTotals = (
       bulls: 0,
       china: 0,
       agrotools: 0,
+      uk: 0,
     },
   );
 
@@ -980,6 +994,7 @@ const calculateTotals = (
     bullsPercent: percentage(base.bulls),
     chinaPercent: percentage(base.china),
     agrotoolsPercent: percentage(base.agrotools),
+    ukPercent: percentage(base.uk),
   };
 };
 
@@ -1061,6 +1076,7 @@ export default function Escala() {
   const [inlineEditValue, setInlineEditValue] = useState("");
   const [inlineConfirmOpen, setInlineConfirmOpen] = useState(false);
   const [savingInlineEdit, setSavingInlineEdit] = useState(false);
+  const [savingUkKey, setSavingUkKey] = useState("");
 
   useEffect(() => {
     if (!inclusionChoice) return;
@@ -2100,6 +2116,47 @@ export default function Escala() {
     setInlineEditValue("");
   };
 
+  const handleUkChange = async (
+    row: EscalaLinha,
+    rowScaleId: number,
+    checked: boolean,
+  ) => {
+    const key = getPlanningKey(row);
+    const manualId = toNumber(row.ID_ESCALA_ITEM_MANUAL);
+    const orderId = toNumber(row.ID_ESCALA_PEDIDO_VINCULO);
+    setSavingUkKey(key);
+
+    try {
+      if (row.ORIGEM_REGISTRO === "MANUAL" && manualId > 0) {
+        await editarRegistroManualEscala(
+          buildManualUpdatePayload(row, nroempresa, rowScaleId, { uk: checked }),
+        );
+      } else if (orderId > 0) {
+        await editarVinculoPedidoEscala(
+          buildOrderUpdatePayload(
+            row,
+            nroempresa,
+            { uk: checked },
+            paymentTermsByCode,
+          ),
+        );
+      } else {
+        throw new Error("Inclua o pedido na escala antes de marcar UK.");
+      }
+
+      toast.success(checked ? "Pedido marcado como UK." : "Marcação UK removida.");
+      await refreshAll({ preserveScroll: true, background: true });
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível atualizar a flag UK.",
+      );
+    } finally {
+      setSavingUkKey("");
+    }
+  };
+
   const closeInlineConfirm = () => {
     if (savingInlineEdit) return;
     setInlineConfirmOpen(false);
@@ -2762,7 +2819,7 @@ export default function Escala() {
           }}
         />
 
-        <div className="-mx-2.5 grid snap-x snap-mandatory grid-flow-col auto-cols-[minmax(155px,1fr)] gap-2 overflow-x-auto px-2.5 pb-2 sm:-mx-3 sm:px-3 lg:mx-0 lg:grid-flow-row lg:grid-cols-[repeat(8,minmax(0,1fr))] lg:overflow-visible lg:px-0 lg:pb-0 xl:gap-2">
+        <div className="-mx-2.5 grid snap-x snap-mandatory grid-flow-col auto-cols-[minmax(155px,1fr)] gap-2 overflow-x-auto px-2.5 pb-2 sm:-mx-3 sm:px-3 lg:mx-0 lg:grid-flow-row lg:grid-cols-[repeat(9,minmax(0,1fr))] lg:overflow-visible lg:px-0 lg:pb-0 xl:gap-2">
           <WeekMetric
             icon={<CalendarRange />}
             label="Média de animais/dia"
@@ -2814,6 +2871,13 @@ export default function Escala() {
             label="China"
             value={numberFormat.format(weekTotals.china)}
             secondaryValue={`${percentFormat.format(weekTotals.chinaPercent)}%`}
+            accent="#173D6E"
+          />
+          <WeekMetric
+            icon={<BadgeCheck />}
+            label="UK"
+            value={numberFormat.format(weekTotals.uk)}
+            secondaryValue={`${percentFormat.format(weekTotals.ukPercent)}%`}
             accent="#173D6E"
           />
           <WeekMetric
@@ -3018,6 +3082,12 @@ export default function Escala() {
                           totals.chinaPercent,
                         )}%`}
                       />
+                      <DayInlineMetric
+                        label="UK"
+                        value={`${numberFormat.format(totals.uk)} • ${percentFormat.format(
+                          totals.ukPercent,
+                        )}%`}
+                      />
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2">
@@ -3211,7 +3281,10 @@ export default function Escala() {
                               <TableHead className="w-[5%] h-11 border-r border-[#D7E2EC] px-1 text-[9px] font-extrabold uppercase leading-tight tracking-[0.03em] text-[#173D6E] text-right">
                                 Agrotools
                               </TableHead>
-                              <TableHead className="w-[16%] h-11 px-1.5 text-[9px] font-extrabold uppercase leading-tight tracking-[0.03em] text-[#173D6E]">
+                              <TableHead className="w-[3%] h-11 border-r border-[#D7E2EC] px-1 text-center text-[9px] font-extrabold uppercase leading-tight tracking-[0.03em] text-[#173D6E]" title="Pedido destinado ao padrão UK">
+                                UK
+                              </TableHead>
+                              <TableHead className="w-[13%] h-11 px-1.5 text-[9px] font-extrabold uppercase leading-tight tracking-[0.03em] text-[#173D6E]">
                                 Observação
                               </TableHead>
                             </TableRow>
@@ -3915,6 +3988,24 @@ export default function Escala() {
                                         {numberFormat.format(item.agrotoolsQuantity)}
                                       </button>
                                     )}
+                                  </TableCell>
+
+                                  <TableCell className="px-1 py-2.5 text-center align-top">
+                                    <button
+                                      type="button"
+                                      role="checkbox"
+                                      aria-checked={isUkPlanningRecord(row)}
+                                      aria-label={`${isUkPlanningRecord(row) ? "Remover" : "Marcar"} pedido como UK`}
+                                      disabled={!canManage || rowScaleId <= 0 || savingUkKey === getPlanningKey(row)}
+                                      className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B58A0]/30 disabled:cursor-not-allowed disabled:opacity-50 ${isUkPlanningRecord(row) ? "border-[#173D6E] bg-[#173D6E] text-white" : "border-[#AFC1D1] bg-white text-transparent hover:border-[#1B58A0]"}`}
+                                      onClick={() => void handleUkChange(row, rowScaleId, !isUkPlanningRecord(row))}
+                                    >
+                                      {savingUkKey === getPlanningKey(row) ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#173D6E]" />
+                                      ) : (
+                                        <Check className="h-3.5 w-3.5" />
+                                      )}
+                                    </button>
                                   </TableCell>
 
                                   <TableCell className="border-l border-[#D4E0EA] bg-white/35 px-2 py-2.5 align-top text-[#425B73]">

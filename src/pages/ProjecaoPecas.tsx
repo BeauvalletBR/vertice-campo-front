@@ -8,6 +8,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { Input } from "@/components/ui/input";
 import {
   consultarRealizadoProjecaoPecas,
+  PROJECAO_PECAS_CLASSE_LABELS,
+  type ProjecaoPecasClasse,
   type ProjecaoPecasRealizadoFiltro,
   type ProjecaoPecasRealizadoResponse,
 } from "@/services/projecao-pecas";
@@ -254,7 +256,7 @@ function ResultadoRealizado({ resultado }: { resultado: ProjecaoPecasRealizadoRe
         <Card className="border-[#CBD8E3] bg-white shadow-sm">
           <div className="border-b border-[#D5E0E9] px-4 py-3"><h2 className="flex items-center gap-2 font-black text-[#173D6E]"><BarChart3 className="h-4 w-4" />Classificação realizada</h2></div>
           <CardContent className="space-y-3 p-4">
-            {resultado.CLASSIFICACOES.map((item) => <div key={item.CLASSE}><div className="mb-1 flex justify-between text-xs"><span className="font-black text-[#36546F]">{item.CLASSE}</span><span className="font-black text-[#173D6E]">{item.QUANTIDADE} · {percentual.format(item.PERCENTUAL)}%</span></div><div className="h-2 overflow-hidden rounded-full bg-[#E5EDF3]"><div className="h-full rounded-full bg-[#1D6A8D]" style={{ width: `${Math.min(100, item.PERCENTUAL)}%` }} /></div></div>)}
+            {resultado.CLASSIFICACOES.map((item) => <div key={item.CLASSE}><div className="mb-1 flex justify-between text-xs"><span className="font-black text-[#36546F]">{PROJECAO_PECAS_CLASSE_LABELS[item.CLASSE as ProjecaoPecasClasse] || item.CLASSE}</span><span className="font-black text-[#173D6E]">{item.QUANTIDADE} · {percentual.format(item.PERCENTUAL)}%</span></div><div className="h-2 overflow-hidden rounded-full bg-[#E5EDF3]"><div className="h-full rounded-full bg-[#1D6A8D]" style={{ width: `${Math.min(100, item.PERCENTUAL)}%` }} /></div></div>)}
           </CardContent>
         </Card>
 

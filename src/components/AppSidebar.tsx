@@ -356,12 +356,6 @@ export function AppSidebar() {
               access: APP_ROUTE_ACCESS.contratos,
             },
             {
-              title: "Calendário embarques",
-              url: "/contratos/configuracao/calendario",
-              icon: CalendarDays,
-              access: APP_ROUTE_ACCESS.contratos,
-            },
-            {
               title: "Recomendação PCP",
               url: "/contratos/configuracao/recomendacao",
               icon: Wrench,

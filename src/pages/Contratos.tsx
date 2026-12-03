@@ -20,6 +20,7 @@ import {
   FileSpreadsheet,
   FileSignature,
   LockKeyhole,
+  Mail,
   Minus,
   Pencil,
   Plus,
@@ -27,10 +28,13 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
+  Send,
+  Save,
   ShieldAlert,
   SlidersHorizontal,
   Tags,
   Weight,
+  Trash2,
   X,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -60,6 +64,7 @@ import {
 } from "@/components/ui/table";
 import {
   type ContractProduct,
+  type ContractEmailModel,
   type ContractProductQueueItem,
   type ContractStock,
   type ContractStockLot,
@@ -88,6 +93,20 @@ const formatDate = (value: string | null | undefined) => {
   }
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? "—" : dateFormatter.format(parsed);
+};
+
+const productionAgeMonths = (value: string | null | undefined) => {
+  if (!value) return null;
+  const dateOnly = String(value).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  const producedAt = dateOnly
+    ? new Date(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3]))
+    : new Date(value);
+  if (Number.isNaN(producedAt.getTime())) return null;
+  const today = new Date();
+  let months = (today.getFullYear() - producedAt.getFullYear()) * 12
+    + today.getMonth() - producedAt.getMonth();
+  if (today.getDate() < producedAt.getDate()) months -= 1;
+  return Math.max(0, months);
 };
 
 const formatDateTime = (value: string | null | undefined) => {
@@ -284,6 +303,7 @@ const contractWorkspaceFromLocation = (
   if (pathname.endsWith("/alocacao")) return "ALOCACAO";
   if (pathname.endsWith("/alocados")) return "ALOCADOS";
   if (pathname.endsWith("/revisao-datas")) return "REVISAR_DATAS";
+  if (pathname.endsWith("/calendario")) return "CALENDARIO_EMBARQUE";
   if (pathname.endsWith("/configuracao/desossa")) return "CONFIGURACAO";
   if (pathname.endsWith("/configuracao/importacao")) return "IMPORTACAO";
   if (pathname.endsWith("/configuracao/calendario")) return "CALENDARIO_EMBARQUE";
@@ -309,7 +329,7 @@ const contractWorkspaceMeta = (view: ContractWorkspaceView) => {
   if (view === "REVISAR_DATAS") return { icon: CalendarDays, eyebrow: "Estoque · Idade", title: "Revisão de datas", description: "Trate lotes com mais de seis meses, sem rastreabilidade ou que exigem decisão operacional." };
   if (view === "CONFIGURACAO") return { icon: Factory, eyebrow: "Configuração PCP", title: "Configuração da desossa", description: "Defina premissas produtivas, quarteio, exportação e capacidade de estoque." };
   if (view === "IMPORTACAO") return { icon: FileSpreadsheet, eyebrow: "Configuração PCP", title: "Importar planilha", description: "Revise e aplique os dados operacionais da planilha de contratos." };
-  if (view === "CALENDARIO_EMBARQUE") return { icon: CalendarDays, eyebrow: "Configuração PCP", title: "Calendário de embarques", description: "Visualize contratos, cobertura e risco agrupados por data planejada." };
+  if (view === "CALENDARIO_EMBARQUE") return { icon: CalendarDays, eyebrow: "PCP · Exportação", title: "Calendário de embarques", description: "Visualize contratos, cobertura e risco agrupados por data planejada." };
   if (view === "RECOMENDACAO") return { icon: ShieldAlert, eyebrow: "Configuração PCP", title: "Recomendação PCP", description: "Painel de recomendação temporariamente em manutenção." };
   if (view === "LINHA_TEMPO") return { icon: BarChart3, eyebrow: "Configuração PCP", title: "Mapa de ocupação do estoque", description: "Acompanhe diariamente o percentual projetado de ocupação dos estoques congelado e resfriado." };
   return { icon: FileSignature, eyebrow: "PCP", title: "Manual operacional", description: "Regras e orientações do módulo de contratos." };
@@ -390,6 +410,7 @@ export default function Contratos() {
   const [contractTab, setContractTab] = useState<"ATIVOS" | "DESCONSIDERADOS">("ATIVOS");
   const [stockSearch, setStockSearch] = useState("");
   const [selectedStockProduct, setSelectedStockProduct] = useState<number | null>(null);
+  const [queueManagerOpen, setQueueManagerOpen] = useState(false);
   const [preferredAllocationContractId, setPreferredAllocationContractId] = useState<number | null>(null);
   const [contractSort, setContractSort] = useState<{ key: ContractSortKey; direction: SortDirection }>({ key: "NROCONTRATO", direction: "asc" });
   const [stockSort, setStockSort] = useState<{ key: StockSortKey; direction: SortDirection }>({ key: "PESODISPONIVEL", direction: "desc" });
@@ -399,6 +420,7 @@ export default function Contratos() {
   const [forecastContract, setForecastContract] = useState<ExportContract | null>(null);
   const [disregardContract, setDisregardContract] = useState<ExportContract | null>(null);
   const [disregardNote, setDisregardNote] = useState("");
+  const [emailDialogOpen, setEmailDialogOpen] = useState(false);
 
   const loadPanel = async (silent = false, refreshStock = false, recalculate = false, forceNetwork = false) => {
     if (!silent) setLoading(true);
@@ -566,6 +588,21 @@ export default function Contratos() {
   const totalBlockedStock = (data?.estoque || []).reduce((sum, item) => sum + Number(item.PESO_BLOQUEADO_ERP || 0), 0);
   const totalManualStock = (data?.estoque || []).reduce((sum, item) => sum + Number(item.PESO_RESERVADO_VERTICE || 0), 0);
   const totalAgedAllocated = (data?.estoque || []).reduce((sum, item) => sum + Number(item.PESO_RESERVADO_6_MESES || 0), 0);
+  const semVendaComSaldo = (data?.estoque || []).filter((item) =>
+    Boolean(item.SEM_VENDA)
+    && Number(item.PESO_LIVRE_VERTICE || 0) > 0.0005
+    && activeContracts.some((contract) => contract.PRODUTOS.some((product) =>
+      product.SEQPRODUTO === item.SEQPRODUTO
+      && Number(product.SALDO_CONTRATO || 0) > 0.0005,
+    )),
+  );
+  const pesoSemVendaComSaldo = semVendaComSaldo.reduce(
+    (sum, item) => sum + Number(item.PESO_LIVRE_VERTICE || 0),
+    0,
+  );
+  const requestedStockMode = new URLSearchParams(location.search).get("modo") === "sem-venda"
+    ? "SEM_VENDA" as const
+    : "ALOCACAO" as const;
   const validityAlertCount = (data?.estoque || []).reduce((sum, item) => {
     const lots = item.LOTES_REVISAO || [];
     const hasUntracked = Number(item.PESO_RETIDO_IDADE || 0) > lots.reduce(
@@ -744,7 +781,7 @@ export default function Contratos() {
         }
         return next;
       });
-      await loadPanel(true, true, true);
+      void loadPanel(true, true, true);
     } catch (error) {
       const message = errorMessage(error);
       updateReservationLocally(currentManual, -delta, product.VERSAO_RESERVA ?? null);
@@ -756,7 +793,7 @@ export default function Contratos() {
         navigateToWorkspace("REVISAR_DATAS", "/contratos/revisao-datas");
         toast.info(`Produto ${product.SEQPRODUTO} aberto em Revisão de Datas.`);
       }
-      await loadPanel(true, true, true);
+      void loadPanel(true, true, true);
     } finally {
       setSaving(null);
     }
@@ -882,6 +919,18 @@ export default function Contratos() {
       return;
     }
     const key = `stock-treatment-${item.SEQPRODUTO}`;
+    const optimisticSemVenda = changes.sem_venda !== undefined;
+    const previousSemVenda = Boolean(item.SEM_VENDA);
+    if (optimisticSemVenda) {
+      setData((current) => current && ({
+        ...current,
+        estoque: (current.estoque || []).map((stockItem) =>
+          stockItem.SEQPRODUTO === item.SEQPRODUTO
+            ? { ...stockItem, SEM_VENDA: changes.sem_venda }
+            : stockItem,
+        ),
+      }));
+    }
     setSaving(key);
     try {
       const result = await contractsApi.saveStockTreatment({
@@ -892,10 +941,20 @@ export default function Contratos() {
         versao: item.VERSAO_TRATAMENTO ?? null,
       });
       toast.success(result.message);
-      await loadPanel(true);
+      void loadPanel(true);
     } catch (error) {
+      if (optimisticSemVenda) {
+        setData((current) => current && ({
+          ...current,
+          estoque: (current.estoque || []).map((stockItem) =>
+            stockItem.SEQPRODUTO === item.SEQPRODUTO
+              ? { ...stockItem, SEM_VENDA: previousSemVenda }
+              : stockItem,
+          ),
+        }));
+      }
       toast.error(errorMessage(error));
-      await loadPanel(true);
+      void loadPanel(true);
     } finally {
       setSaving(null);
     }
@@ -1040,7 +1099,11 @@ export default function Contratos() {
               {workspaceView === "ALOCACAO" && selectedStockProduct !== null && <Button type="button" variant="outline" onClick={() => { setSelectedStockProduct(null); setPreferredAllocationContractId(null); }} className="h-11 border-[#8FB1CE] px-5 text-sm font-black text-[#173D6E] shadow-sm hover:bg-blue-50"><ChevronLeft className="mr-2 h-5 w-5" />Escolher outro produto</Button>}
               {!isContractOperations && (workspaceView === "ALOCACAO" || workspaceView === "ALOCADOS" || workspaceView === "REVISAR_DATAS") && <Button type="button" variant="outline" onClick={() => { setSelectedStockProduct(null); navigateToWorkspace("CONTRATOS", "/contratos"); }} className="border-[#AFC1D1] text-[#173D6E]"><FileSignature className="mr-2 h-4 w-4" />Ir para contratos</Button>}
               {!isContractOperations && workspaceView === "CONTRATOS" && <Button type="button" onClick={() => navigateToWorkspace("ALOCACAO", "/contratos/alocacao")} className="bg-[#173D6E] text-white hover:bg-[#0F3157]"><Boxes className="mr-2 h-4 w-4" />Ir para alocação de estoque</Button>}
+              {workspaceView === "VISAO_GERAL" && semVendaComSaldo.length > 0 && <Button type="button" onClick={() => { setSelectedStockProduct(null); setStockSearch(""); navigateToWorkspace("ALOCACAO", "/contratos/alocacao?modo=sem-venda"); }} className="h-12 border border-orange-800 bg-orange-700 px-4 text-left text-white shadow-md hover:bg-orange-800" title={`${formatKg(pesoSemVendaComSaldo)} livres aguardando direcionamento`}><AlertTriangle className="mr-2 h-5 w-5 shrink-0" /><span><span className="block text-xs font-black">{semVendaComSaldo.length} produto(s) sem venda já possuem contrato com saldo</span><span className="mt-0.5 block text-[10px] font-semibold text-orange-100">{formatKg(pesoSemVendaComSaldo)} livres · clique para direcionar</span></span></Button>}
               {workspaceView === "VISAO_GERAL" && <Button type="button" onClick={() => navigateToWorkspace("CONTRATOS", "/contratos")} className="bg-[#173D6E] text-white hover:bg-[#0F3157]"><FileSignature className="mr-2 h-4 w-4" />Ver contratos</Button>}
+              {workspaceView === "CONTRATOS" && <Button type="button" variant="outline" onClick={() => navigateToWorkspace("CALENDARIO_EMBARQUE", "/contratos/calendario")} className="border-[#8FB1CE] text-[#173D6E] shadow-sm hover:bg-blue-50"><CalendarDays className="mr-2 h-4 w-4" />Calendário de embarques</Button>}
+              {workspaceView === "CALENDARIO_EMBARQUE" && <Button type="button" variant="outline" onClick={() => navigateToWorkspace("CONTRATOS", "/contratos")} className="border-[#8FB1CE] text-[#173D6E] shadow-sm hover:bg-blue-50"><FileSignature className="mr-2 h-4 w-4" />Voltar para contratos</Button>}
+              {workspaceView === "ALOCACAO" && <Button type="button" variant="outline" onClick={() => setQueueManagerOpen(true)} className="border-[#8FB1CE] text-[#173D6E] shadow-sm hover:bg-blue-50"><LockKeyhole className="mr-2 h-4 w-4" />Gerenciar filas</Button>}
               <Button variant="outline" onClick={() => void loadPanel(false, false, true)} className="border-[#AFC1D1] text-[#244B70]"><RefreshCw className="mr-2 h-4 w-4" />Atualizar</Button>
             </div>
           </div>
@@ -1135,6 +1198,7 @@ export default function Contratos() {
             onForecast={setForecastContract}
             onExpedition={setExpeditionContract}
             onExport={exportPlanning}
+            onOpenEmail={() => setEmailDialogOpen(true)}
             exporting={exporting}
             onOpenAllocation={() => {
               setPreferredAllocationContractId(null);
@@ -1265,6 +1329,10 @@ export default function Contratos() {
             allocatedItems={allocatedStockItems}
             contracts={activeContracts}
             onSelectProduct={setSelectedStockProduct}
+            requestedStockMode={requestedStockMode}
+            stockModeRequestKey={location.key}
+            queueManagerOpen={queueManagerOpen}
+            onQueueManagerOpenChange={setQueueManagerOpen}
             configured={Boolean(data?.estrutura_configurada)}
             saving={saving}
             reservationInputs={reservationInputs}
@@ -1287,6 +1355,14 @@ export default function Contratos() {
           contract={forecastContract}
           recommendation={forecastContract ? data?.planejamento.RECOMENDACOES.find((item) => item.SEQCONTRATO === forecastContract.SEQCONTRATO) || null : null}
           onClose={() => setForecastContract(null)}
+        />
+        <ContractsEmailDialog
+          open={emailDialogOpen}
+          onOpenChange={setEmailDialogOpen}
+          contracts={contracts}
+          allActiveContracts={activeContracts}
+          stock={data?.estoque || []}
+          title={contractTab === "ATIVOS" ? "PLANILHA DE CONTRATOS EXPORTAÇÃO BEAUVALLET" : "CONTRATOS DESCONSIDERADOS - BEAUVALLET"}
         />
 
         <Dialog
@@ -1352,6 +1428,249 @@ export default function Contratos() {
   );
 }
 
+type ContractEmailDraft = {
+  id: number | null;
+  versao: number | null;
+  nome: string;
+  para: string;
+  cc: string;
+  cco: string;
+  assunto: string;
+  corpoHtml: string;
+  padrao: boolean;
+};
+
+const emailListFromText = (value: string) => Array.from(new Set(
+  value.split(/[;,\n]/).map((item) => item.trim().toLowerCase()).filter(Boolean),
+));
+
+const newContractEmailDraft = (): ContractEmailDraft => ({
+  id: null,
+  versao: null,
+  nome: "Envio padrão de contratos",
+  para: "",
+  cc: "",
+  cco: "",
+  assunto: `Posição dos contratos de exportação - ${new Date().toLocaleDateString("pt-BR")}`,
+  corpoHtml: "<p>Olá,</p><p>Segue em anexo a posição atualizada dos contratos de exportação após conferência no Vértice PCP.</p><p>Atenciosamente,</p>",
+  padrao: false,
+});
+
+function ContractsEmailDialog({
+  open,
+  onOpenChange,
+  contracts,
+  allActiveContracts,
+  stock,
+  title,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  contracts: ExportContract[];
+  allActiveContracts: ExportContract[];
+  stock: ContractStock[];
+  title: string;
+}) {
+  const [models, setModels] = useState<ContractEmailModel[]>([]);
+  const [configured, setConfigured] = useState(true);
+  const [draft, setDraft] = useState<ContractEmailDraft>(newContractEmailDraft);
+  const [loadingModels, setLoadingModels] = useState(false);
+  const [working, setWorking] = useState<"saving" | "sending" | "deleting" | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmSend, setConfirmSend] = useState(false);
+  const [sendResult, setSendResult] = useState<{ status: "success" | "error"; message: string } | null>(null);
+
+  const applyModel = (model: ContractEmailModel) => {
+    setDraft({
+      id: model.ID_MODELO,
+      versao: model.VERSAO,
+      nome: model.NOME,
+      para: model.PARA.join("; "),
+      cc: model.CC.join("; "),
+      cco: model.CCO.join("; "),
+      assunto: model.ASSUNTO,
+      corpoHtml: model.CORPO_HTML,
+      padrao: model.PADRAO,
+    });
+    setConfirmDelete(false);
+  };
+
+  const loadModels = async (preferredId?: number | null) => {
+    setLoadingModels(true);
+    try {
+      const result = await contractsApi.listEmailModels();
+      setConfigured(result.configurado);
+      setModels(result.modelos);
+      const selected = result.modelos.find((item) => item.ID_MODELO === preferredId)
+        || result.modelos.find((item) => item.PADRAO)
+        || result.modelos[0];
+      if (selected) applyModel(selected);
+      else setDraft(newContractEmailDraft());
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setLoadingModels(false);
+    }
+  };
+
+  useEffect(() => {
+    if (open) {
+      setConfirmSend(false);
+      setSendResult(null);
+      void loadModels();
+    }
+  }, [open]);
+
+  const saveModel = async () => {
+    setWorking("saving");
+    try {
+      const result = await contractsApi.saveEmailModel({
+        id_modelo: draft.id,
+        nome: draft.nome,
+        para: emailListFromText(draft.para),
+        cc: emailListFromText(draft.cc),
+        cco: emailListFromText(draft.cco),
+        assunto: draft.assunto,
+        corpo_html: draft.corpoHtml,
+        padrao: draft.padrao,
+        ativo: true,
+        versao: draft.versao,
+      });
+      toast.success(result.message);
+      await loadModels(result.id_modelo);
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setWorking(null);
+    }
+  };
+
+  const removeModel = async () => {
+    if (draft.id == null) return;
+    setWorking("deleting");
+    try {
+      const result = await contractsApi.deleteEmailModel(draft.id, draft.versao);
+      toast.success(result.message);
+      setConfirmDelete(false);
+      await loadModels();
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setWorking(null);
+    }
+  };
+
+  const createSpreadsheet = (download: boolean) => exportContractsPlanningToExcel({
+    contracts,
+    allActiveContracts,
+    stock,
+    title,
+    download,
+  });
+
+  const sendEmail = async () => {
+    setConfirmSend(false);
+    setWorking("sending");
+    try {
+      const generated = await createSpreadsheet(false);
+      const result = await contractsApi.sendContractsEmail({
+        arquivo: generated.blob,
+        nomeArquivo: generated.fileName,
+        para: emailListFromText(draft.para),
+        cc: emailListFromText(draft.cc),
+        cco: emailListFromText(draft.cco),
+        assunto: draft.assunto,
+        corpoHtml: draft.corpoHtml,
+        idModelo: draft.id,
+      });
+      setSendResult({
+        status: "success",
+        message: `${result.message} Enviado para ${result.quantidade_destinatarios} destinatário(s).`,
+      });
+    } catch (error) {
+      setSendResult({ status: "error", message: errorMessage(error) });
+    } finally {
+      setWorking(null);
+    }
+  };
+
+  const totalWeight = contracts.reduce((sum, contract) => sum + Number(contract.PESO_TOTAL || 0), 0);
+  const busy = working !== null;
+
+  return <><Dialog open={open} onOpenChange={(next) => { if (!busy && !confirmSend && !sendResult) onOpenChange(next); }}>
+    <DialogContent className="max-h-[94vh] max-w-5xl overflow-y-auto border-[#BFCFDC] p-0">
+      <DialogHeader className="border-b border-[#D7E2EA] bg-[#F3F7FA] px-6 py-5">
+        <DialogTitle className="flex items-center gap-2 text-xl font-black text-[#102F53]"><Mail className="h-5 w-5 text-[#245C88]" />Enviar planilha de contratos</DialogTitle>
+        <DialogDescription>Escolha os destinatários e ajuste o título e a mensagem que acompanharão a planilha.</DialogDescription>
+      </DialogHeader>
+      <div className="space-y-5 px-6 pb-6">
+        {!configured && <div className="mt-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm font-bold text-amber-900"><AlertTriangle className="mr-2 inline h-5 w-5" />As listas ainda não podem ser gravadas. Execute <code>sql/migrar_contratos_email.sql</code> no Oracle uma única vez.</div>}
+        <div className="mt-5 grid gap-3 sm:grid-cols-3">
+          <SummaryValue label="Contratos no arquivo" value={String(contracts.length)} />
+          <SummaryValue label="Peso contratado" value={formatKg(totalWeight)} />
+          <SummaryValue label="Anexo" value="Planilha Excel (.xlsx)" tone="green" />
+        </div>
+        <div className="grid gap-4 lg:grid-cols-[280px_minmax(0,1fr)]">
+          <div className="space-y-3 rounded-xl border border-[#CBD8E3] bg-[#F7FAFC] p-4">
+            <div><p className="text-xs font-black uppercase tracking-wider text-[#526A80]">Lista de destinatários</p><select disabled={loadingModels || busy} value={draft.id ?? ""} onChange={(event) => { const selected = models.find((item) => item.ID_MODELO === Number(event.target.value)); if (selected) applyModel(selected); }} className="mt-1 h-10 w-full rounded-md border border-[#B8CAD8] bg-white px-3 text-sm font-bold text-[#284B6A]"><option value="">Lista ainda não salva</option>{models.map((model) => <option key={model.ID_MODELO} value={model.ID_MODELO}>{model.PADRAO ? "★ " : ""}{model.NOME}</option>)}</select><p className="mt-1 text-[10px] font-semibold text-[#71869A]">Selecione uma lista para carregar os e-mails já cadastrados.</p></div>
+            <div><label className="text-xs font-black text-[#526A80]">Nome para identificar a lista</label><Input value={draft.nome} onChange={(event) => setDraft((current) => ({ ...current, nome: event.target.value }))} placeholder="Ex.: Comercial e diretoria" /></div>
+            <label className="flex items-center gap-2 rounded-lg border border-[#D4E0E9] bg-white p-3 text-xs font-bold text-[#365671]"><input type="checkbox" checked={draft.padrao} onChange={(event) => setDraft((current) => ({ ...current, padrao: event.target.checked }))} className="h-4 w-4 accent-[#173D6E]" />Usar como lista padrão</label>
+            <div className="grid gap-2">
+              <Button type="button" disabled={!configured || busy || !draft.nome.trim() || emailListFromText(draft.para).length === 0} onClick={() => void saveModel()} className="bg-[#173D6E] text-white hover:bg-[#0F3157]"><Save className="mr-2 h-4 w-4" />{working === "saving" ? "Salvando..." : draft.id == null ? "Salvar destinatários" : "Atualizar destinatários"}</Button>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => { setDraft(newContractEmailDraft()); setConfirmDelete(false); }} className="border-[#AFC1D1] text-[#31526F]"><Plus className="mr-2 h-4 w-4" />Cadastrar outra lista</Button>
+              {draft.id != null && <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmDelete(true)} className="border-red-200 text-red-700 hover:bg-red-50"><Trash2 className="mr-2 h-4 w-4" />Remover lista</Button>}
+            </div>
+            {confirmDelete && <div className="rounded-lg border border-red-200 bg-red-50 p-3"><p className="text-xs font-bold text-red-800">Remover “{draft.nome}” das listas disponíveis?</p><div className="mt-2 flex gap-2"><Button size="sm" variant="outline" onClick={() => setConfirmDelete(false)}>Cancelar</Button><Button size="sm" disabled={busy} onClick={() => void removeModel()} className="bg-red-700 hover:bg-red-800">{working === "deleting" ? "Removendo..." : "Confirmar"}</Button></div></div>}
+          </div>
+          <div className="space-y-4">
+            <div className="grid gap-3 md:grid-cols-2"><div><div className="flex items-center justify-between gap-2"><label className="text-xs font-black text-[#526A80]">E-mails que receberão a planilha *</label><span className="text-[10px] font-black text-[#245C88]">{emailListFromText(draft.para).length} e-mail(is)</span></div><Textarea value={draft.para} onChange={(event) => setDraft((current) => ({ ...current, para: event.target.value }))} placeholder="email1@empresa.com; email2@empresa.com" className="min-h-20" /><p className="mt-1 text-[10px] font-semibold text-[#71869A]">Digite os endereços separados por ponto e vírgula, vírgula ou uma linha para cada e-mail. Ao clicar em Salvar destinatários, essa sequência ficará gravada.</p></div><div className="grid gap-3"><div><label className="text-xs font-black text-[#526A80]">CC</label><Input value={draft.cc} onChange={(event) => setDraft((current) => ({ ...current, cc: event.target.value }))} placeholder="Cópia, separada por ;" /></div><div><label className="text-xs font-black text-[#526A80]">CCO</label><Input value={draft.cco} onChange={(event) => setDraft((current) => ({ ...current, cco: event.target.value }))} placeholder="Cópia oculta, separada por ;" /></div></div></div>
+            <div><label className="text-xs font-black text-[#526A80]">Título do e-mail *</label><Input value={draft.assunto} onChange={(event) => setDraft((current) => ({ ...current, assunto: event.target.value }))} /></div>
+            <div><label className="text-xs font-black text-[#526A80]">Corpo do e-mail *</label><Textarea value={draft.corpoHtml} onChange={(event) => setDraft((current) => ({ ...current, corpoHtml: event.target.value }))} className="min-h-40 font-mono text-xs" /><p className="mt-1 text-[10px] font-semibold text-[#71869A]">Aceita HTML simples, por exemplo: &lt;p&gt;texto&lt;/p&gt; e &lt;strong&gt;destaque&lt;/strong&gt;.</p></div>
+          </div>
+        </div>
+        <div className="flex flex-col-reverse gap-2 border-t border-[#D7E2EA] pt-4 sm:flex-row sm:justify-between">
+          <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Cancelar</Button>
+          <Button type="button" disabled={busy || contracts.length === 0 || emailListFromText(draft.para).length === 0 || !draft.assunto.trim() || !draft.corpoHtml.trim()} onClick={() => setConfirmSend(true)} className="bg-[#0078D4] px-6 text-white hover:bg-[#106EBE]"><Send className="mr-2 h-4 w-4" />Enviar e-mail</Button>
+        </div>
+      </div>
+    </DialogContent>
+  </Dialog>
+
+  <Dialog open={confirmSend} onOpenChange={(next) => { if (!busy) setConfirmSend(next); }}>
+    <DialogContent className="max-w-lg border-[#AFC7DA] p-0">
+      <DialogHeader className="border-b border-[#D6E2EC] bg-[#EAF3FA] px-6 py-5">
+        <DialogTitle className="flex items-center gap-3 text-xl font-black text-[#103F69]"><span className="grid h-11 w-11 place-items-center rounded-full bg-[#0078D4] text-white"><Send className="h-5 w-5" /></span>Confirmar envio do e-mail</DialogTitle>
+        <DialogDescription>Confira os dados principais antes de enviar.</DialogDescription>
+      </DialogHeader>
+      <div className="space-y-4 px-6 pb-6">
+        <div className="rounded-xl border border-[#C7D7E4] bg-[#F7FAFC] p-4">
+          <p className="text-[10px] font-black uppercase tracking-wider text-[#667D91]">Assunto</p>
+          <p className="mt-1 text-sm font-black text-[#173D6E]">{draft.assunto}</p>
+        </div>
+        <div className="space-y-2 text-sm">
+          <p><strong className="text-[#365671]">Para:</strong> {emailListFromText(draft.para).join("; ")}</p>
+          {emailListFromText(draft.cc).length > 0 && <p><strong className="text-[#365671]">CC:</strong> {emailListFromText(draft.cc).join("; ")}</p>}
+          {emailListFromText(draft.cco).length > 0 && <p><strong className="text-[#365671]">CCO:</strong> {emailListFromText(draft.cco).join("; ")}</p>}
+        </div>
+        <div className="grid grid-cols-2 gap-3"><SummaryValue label="Contratos no Excel" value={String(contracts.length)} /><SummaryValue label="Anexo" value="Planilha .xlsx" tone="green" /></div>
+        <p className="text-sm font-bold text-[#365671]">Deseja enviar este e-mail agora?</p>
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmSend(false)}>Cancelar</Button><Button type="button" disabled={busy} onClick={() => void sendEmail()} className="bg-[#0078D4] px-6 text-white hover:bg-[#106EBE]"><Send className="mr-2 h-4 w-4" />Confirmar e enviar</Button></div>
+      </div>
+    </DialogContent>
+  </Dialog>
+
+  <Dialog open={sendResult !== null} onOpenChange={(next) => { if (!next && !busy) { const succeeded = sendResult?.status === "success"; setSendResult(null); if (succeeded) onOpenChange(false); } }}>
+    <DialogContent className="max-w-md border-[#BFCFDC] p-0">
+      {sendResult && <div className="px-6 py-7 text-center">
+        <span className={`mx-auto grid h-16 w-16 place-items-center rounded-full ${sendResult.status === "success" ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700"}`}>{sendResult.status === "success" ? <CheckCircle2 className="h-9 w-9" /> : <AlertTriangle className="h-9 w-9" />}</span>
+        <DialogTitle className={`mt-4 text-xl font-black ${sendResult.status === "success" ? "text-emerald-800" : "text-red-800"}`}>{sendResult.status === "success" ? "E-mail enviado com sucesso" : "Não foi possível enviar"}</DialogTitle>
+        <DialogDescription className="mt-2 text-sm leading-6 text-[#526A80]">{sendResult.message}</DialogDescription>
+        <Button type="button" className={`mt-6 min-w-32 ${sendResult.status === "success" ? "bg-emerald-700 hover:bg-emerald-800" : "bg-[#173D6E] hover:bg-[#102F53]"}`} onClick={() => { const succeeded = sendResult.status === "success"; setSendResult(null); if (succeeded) onOpenChange(false); }}>{sendResult.status === "success" ? "Concluir" : "Voltar e corrigir"}</Button>
+      </div>}
+    </DialogContent>
+  </Dialog></>;
+}
+
 interface ContractsManagementLayoutProps {
   contracts: ExportContract[];
   contractSort: TableSortState<ContractSortKey>;
@@ -1377,6 +1696,7 @@ interface ContractsManagementLayoutProps {
   onForecast: (contract: ExportContract) => void;
   onExpedition: (contract: ExportContract) => void;
   onExport: () => Promise<void>;
+  onOpenEmail: () => void;
   exporting: boolean;
   onOpenAllocation: () => void;
   onAllocate: (productId: number, contractId: number) => void;
@@ -1407,6 +1727,7 @@ function ContractsManagementLayout({
   onForecast,
   onExpedition,
   onExport,
+  onOpenEmail,
   exporting,
   onOpenAllocation,
   onAllocate: openAllocation,
@@ -1455,7 +1776,7 @@ function ContractsManagementLayout({
         <FilterField label="Embarque"><Input type="date" value={shippingDate} onChange={(event) => setShippingDate(event.target.value)} /></FilterField>
         <FilterField label="Produto"><Input value={productFilter} onChange={(event) => setProductFilter(event.target.value)} placeholder="SEQ ou descrição" /></FilterField>
         <FilterField label="Situação"><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="h-10 w-full rounded-md border border-input bg-white px-3 text-sm"><option value="TODOS">Todas as situações</option><option value="EXPEDICAO">Em expedição</option>{Array.from(new Set(contracts.map((item) => item.STATUS_ERP).filter(Boolean))).map((status) => <option key={status} value={status}>{status}</option>)}</select></FilterField>
-        <div className="flex items-end gap-2"><Button type="button" variant="outline" onClick={() => { onSearchChange(""); onCountryChange("TODOS"); setProductFilter(""); setStatusFilter("TODOS"); setShippingDate(""); }} className="h-10 border-[#AFC1D1] text-[#31526F]"><X className="mr-2 h-4 w-4" />Limpar</Button><Button type="button" onClick={() => void onExport()} disabled={exporting || visibleContracts.length === 0} className="h-10 bg-emerald-700 hover:bg-emerald-800"><FileSpreadsheet className="mr-2 h-4 w-4" />Excel</Button></div>
+        <div className="flex items-end gap-2"><Button type="button" variant="outline" onClick={() => { onSearchChange(""); onCountryChange("TODOS"); setProductFilter(""); setStatusFilter("TODOS"); setShippingDate(""); }} className="h-10 border-[#AFC1D1] text-[#31526F]"><X className="mr-2 h-4 w-4" />Limpar</Button><Button type="button" onClick={onOpenEmail} disabled={visibleContracts.length === 0} className="h-10 bg-[#0078D4] text-white shadow-sm hover:bg-[#106EBE]"><Mail className="mr-2 h-4 w-4" />Enviar por e-mail</Button><Button type="button" onClick={() => void onExport()} disabled={exporting || visibleContracts.length === 0} className="h-10 bg-emerald-700 hover:bg-emerald-800"><FileSpreadsheet className="mr-2 h-4 w-4" />Excel</Button></div>
       </div>
     </CardContent></Card>
 
@@ -1983,6 +2304,10 @@ interface StockAllocationWorkspaceProps {
   allocatedItems: Array<{ contract: ExportContract; product: ContractProduct }>;
   contracts: ExportContract[];
   onSelectProduct: (productId: number | null) => void;
+  requestedStockMode: "ALOCACAO" | "SEM_VENDA";
+  stockModeRequestKey: string;
+  queueManagerOpen: boolean;
+  onQueueManagerOpenChange: (open: boolean) => void;
   configured: boolean;
   saving: string | null;
   reservationInputs: Record<string, string>;
@@ -2023,6 +2348,10 @@ function StockAllocationWorkspace({
   allocatedItems,
   contracts,
   onSelectProduct,
+  requestedStockMode,
+  stockModeRequestKey,
+  queueManagerOpen,
+  onQueueManagerOpenChange,
   configured,
   saving,
   reservationInputs,
@@ -2192,9 +2521,16 @@ function StockAllocationWorkspace({
     .flatMap(({ item, rejectedLots }) => rejectedLots.map((lot) => ({ item, lot })))
     .filter(({ item }) => {
       const term = normalizeSearch(search);
+      const relatedContracts = contracts.filter((contract) =>
+        contract.PRODUTOS.some((product) => product.SEQPRODUTO === item.SEQPRODUTO),
+      );
       return !term
         || String(item.SEQPRODUTO).includes(term)
-        || normalizeSearch(item.DESCRPRODUTO).includes(term);
+        || normalizeSearch(item.DESCRPRODUTO).includes(term)
+        || relatedContracts.some((contract) =>
+          normalizeSearch(contract.NROCONTRATO).includes(term)
+          || normalizeSearch(contract.NOMERAZAO).includes(term),
+        );
     })
     .filter(({ lot }) => {
       const decision = lotDecisions[lot.CHAVE_LOTE || ""] || lot.DECISAO_LOTE || "PENDENTE";
@@ -2349,11 +2685,17 @@ function StockAllocationWorkspace({
     syncing={syncing}
     onSync={onSync}
     onSelectProduct={onSelectProduct}
+    requestedStockMode={requestedStockMode}
+    stockModeRequestKey={stockModeRequestKey}
+    queueManagerOpen={queueManagerOpen}
+    onQueueManagerOpenChange={onQueueManagerOpenChange}
     configured={configured}
     saving={saving}
     reservationInputs={reservationInputs}
     setReservationInputs={setReservationInputs}
     onSaveReservation={onSaveReservation}
+    onSaveTreatment={onSaveTreatment}
+    stockTreatmentConfigured={agedConfigured}
     onSaveLotTreatment={saveLotTreatment}
     onSaveLotsBulk={saveLotsBulk}
     onReviewProduct={(productId) => {
@@ -2763,11 +3105,17 @@ interface ModernStockOperationsLayoutProps {
   syncing: boolean;
   onSync: () => Promise<void>;
   onSelectProduct: (productId: number | null) => void;
+  requestedStockMode: "ALOCACAO" | "SEM_VENDA";
+  stockModeRequestKey: string;
+  queueManagerOpen: boolean;
+  onQueueManagerOpenChange: (open: boolean) => void;
   configured: boolean;
   saving: string | null;
   reservationInputs: Record<string, string>;
   setReservationInputs: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   onSaveReservation: (contract: ExportContract, product: ContractProduct, fallbackWeight?: number, inputMode?: ReservationInputMode) => Promise<void>;
+  onSaveTreatment: StockAllocationWorkspaceProps["onSaveTreatment"];
+  stockTreatmentConfigured: boolean;
   onSaveLotTreatment: (item: ContractStock, lot: ContractStockLot, decision: "SEPARADO" | "DISPONIVEL" | "REPROCESSO" | "ALOCAR", reprocessDateOverride?: string, targetContractId?: number, targetWeight?: number) => Promise<void>;
   onSaveLotsBulk: (rows: Array<{ item: ContractStock; lot: ContractStockLot }>, decision: "SEPARADO" | "DISPONIVEL" | "REPROCESSO", reprocessDate?: string) => Promise<boolean>;
   onReviewProduct: (productId: number) => void;
@@ -2800,11 +3148,17 @@ function ModernStockOperationsLayout({
   syncing,
   onSync,
   onSelectProduct,
+  requestedStockMode,
+  stockModeRequestKey,
+  queueManagerOpen,
+  onQueueManagerOpenChange,
   configured,
   saving,
   reservationInputs,
   setReservationInputs,
   onSaveReservation,
+  onSaveTreatment,
+  stockTreatmentConfigured,
   onSaveLotTreatment,
   onSaveLotsBulk,
   onReviewProduct,
@@ -2830,10 +3184,27 @@ function ModernStockOperationsLayout({
   const [lotSort, setLotSort] = useState<TableSortState<"DATA" | "PESO" | "SITUACAO">>({ key: "DATA", direction: "asc" });
   const [candidateSort, setCandidateSort] = useState<TableSortState<"CONTRATO" | "CLIENTE" | "EMBARQUE" | "SALDO" | "ELEGIVEL">>({ key: "EMBARQUE", direction: "asc" });
   const [allocatedSort, setAllocatedSort] = useState<TableSortState<"PRODUTO" | "CONTRATO" | "CONTRATADO" | "EXPEDIDO" | "OP" | "PEDIDO" | "MANUAL" | "MOVIMENTACAO" | "TOTAL" | "ATENDIDO" | "SALDO" | "SITUACAO">>({ key: "CONTRATO", direction: "asc" });
-  const [reviewSort, setReviewSort] = useState<TableSortState<"PRODUTO" | "LOTE" | "DATA" | "PESO" | "CONTRATOS" | "MOTIVO">>({ key: "DATA", direction: "asc" });
+  const [reviewSort, setReviewSort] = useState<TableSortState<"PRODUTO" | "LOTE" | "DATA" | "MESES" | "PESO" | "CONTRATOS" | "MOTIVO">>({ key: "DATA", direction: "asc" });
   const [reviewDecisionFilter, setReviewDecisionFilter] = useState<ReviewDecisionFilterValue>("TODOS");
+  const [reviewAgeFrom, setReviewAgeFrom] = useState("6");
+  const [reviewAgeTo, setReviewAgeTo] = useState("");
+  const [stockMode, setStockMode] = useState<"ALOCACAO" | "SEM_VENDA">("ALOCACAO");
 
-  const reviewRowsByDecision = reviewRows.filter(({ lot }) => {
+  useEffect(() => {
+    setStockMode(requestedStockMode);
+    if (requestedStockMode === "SEM_VENDA") onSelectProduct(null);
+  }, [requestedStockMode, stockModeRequestKey]);
+
+  const reviewRowsByAge = reviewRows.filter(({ lot }) => {
+    const months = productionAgeMonths(lot.DTAPRODUCAO);
+    const minimum = reviewAgeFrom === "" ? null : Math.max(0, Number(reviewAgeFrom));
+    const maximum = reviewAgeTo === "" ? null : Math.max(0, Number(reviewAgeTo));
+    if (minimum === null && maximum === null) return true;
+    if (months === null) return false;
+    return (minimum === null || months >= minimum)
+      && (maximum === null || months <= maximum);
+  });
+  const reviewRowsByDecision = reviewRowsByAge.filter(({ lot }) => {
     if (reviewDecisionFilter === "TODOS") return true;
     if (reviewDecisionFilter === "A_DEFINIR") return !lot.DECISAO_LOTE;
     if (reviewDecisionFilter === "DISPONIVEL") {
@@ -2930,23 +3301,26 @@ function ModernStockOperationsLayout({
       .reduce((productSum, product) => productSum + Math.max(0, Number(product.SALDO_CONTRATO || 0)), 0), 0);
     return { item, relatedContractCount: relatedContracts.length, eligibleContractCount: eligibleContracts.length, eligibleBalance };
   });
-  const noDestinationCount = availableStockRows.filter(({ item, eligibleContractCount }) =>
+  const stockRowsForMode = availableStockRows.filter(({ item }) =>
+    stockMode === "SEM_VENDA" ? Boolean(item.SEM_VENDA) : !item.SEM_VENDA,
+  );
+  const noDestinationCount = stockRowsForMode.filter(({ item, eligibleContractCount }) =>
     Number(item.PESO_LIVRE_VERTICE || 0) > 0.0005 && eligibleContractCount === 0,
   ).length;
-  const insufficientBalanceCount = availableStockRows.filter(({ item, eligibleContractCount, eligibleBalance }) =>
+  const insufficientBalanceCount = stockRowsForMode.filter(({ item, eligibleContractCount, eligibleBalance }) =>
     eligibleContractCount > 0
     && Number(item.PESO_LIVRE_VERTICE || 0) > eligibleBalance + 0.0005,
   ).length;
   const filteredAvailableStockRows = availableDestinationFilter === "SEM_DESTINO"
-    ? availableStockRows.filter(({ item, eligibleContractCount }) =>
+    ? stockRowsForMode.filter(({ item, eligibleContractCount }) =>
       Number(item.PESO_LIVRE_VERTICE || 0) > 0.0005 && eligibleContractCount === 0,
     )
     : availableDestinationFilter === "SALDO_INSUFICIENTE"
-      ? availableStockRows.filter(({ item, eligibleContractCount, eligibleBalance }) =>
+      ? stockRowsForMode.filter(({ item, eligibleContractCount, eligibleBalance }) =>
         eligibleContractCount > 0
         && Number(item.PESO_LIVRE_VERTICE || 0) > eligibleBalance + 0.0005,
       )
-    : availableStockRows;
+    : stockRowsForMode;
   const sortedLots = [...(selectedStock?.LOTES_ALOCAVEIS || selectedStock?.LOTES_LIVRES || [])].sort((first, second) => {
     const value = (lot: ContractStockLot) => ({ DATA: lot.DTAPRODUCAO, PESO: Number(lot.PESO_LIVRE_ESTIMADO || 0), SITUACAO: lot.SITUACAO_VALIDADE });
     return compareTableValues(value(first)[lotSort.key], value(second)[lotSort.key], lotSort.direction);
@@ -2957,7 +3331,7 @@ function ModernStockOperationsLayout({
       CLIENTE: contract.NOMERAZAO,
       EMBARQUE: contract.DTA_EMBARQUE_PLANEJADA || contract.DTA_EMBARQUE_ERP,
       SALDO: Number(product.SALDO_CONTRATO || 0),
-      ELEGIVEL: Number(product.PESO_ESTOQUE_ELEGIVEL || 0),
+      ELEGIVEL: suggestedManualAddition(product),
     });
     return compareTableValues(value(first)[candidateSort.key], value(second)[candidateSort.key], candidateSort.direction);
   });
@@ -2986,6 +3360,7 @@ function ModernStockOperationsLayout({
       PESO: Number(lot.PESO_LIVRE_ESTIMADO || 0),
       CONTRATOS: compatibleContractsForLot(item.SEQPRODUTO, lot.DTAPRODUCAO, contracts).length,
       MOTIVO: lot.SITUACAO_VALIDADE,
+      MESES: productionAgeMonths(lot.DTAPRODUCAO) ?? -1,
     });
     return compareTableValues(value(first)[reviewSort.key], value(second)[reviewSort.key], reviewSort.direction);
   });
@@ -3045,7 +3420,7 @@ function ModernStockOperationsLayout({
     return <div className="space-y-4">
       {!selectedStock ? <>
         <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5"><OverviewMetric icon={Weight} label="Estoque físico ERP" value={formatKg(totalErpStock)} tone="blue" /><OverviewMetric icon={Factory} label="Protegido por OP" value={formatKg(totalOrderStock)} tone="blue" /><OverviewMetric icon={LockKeyhole} label="Reservado em pedido" value={formatKg(totalOrderReservation)} tone="blue" /><OverviewMetric icon={Boxes} label="Estoque realmente livre" value={formatKg(totalFreeStock)} tone="green" /><OverviewMetric icon={ShieldAlert} label="Lotes em revisão" value={String(validityAlertCount)} tone={validityAlertCount > 0 ? "red" : "green"} /></section>
-        <Card className="overflow-hidden border-[#CBD8E3] shadow-sm"><CardContent className="p-0"><WorkspaceToolbar title="Produtos disponíveis para alocação" description="Selecione um produto para comparar os contratos candidatos." search={search} onSearchChange={onSearchChange} syncing={syncing} onSync={onSync} /><div className="flex flex-wrap items-center gap-2 border-y border-[#DCE5ED] bg-[#F8FAFC] px-4 py-3"><span className="mr-1 flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-[#526A80]"><SlidersHorizontal className="h-3.5 w-3.5" />Destino do estoque</span><button type="button" onClick={() => setAvailableDestinationFilter("TODOS")} className={`rounded-full border px-3 py-1.5 text-[10px] font-black transition ${availableDestinationFilter === "TODOS" ? "border-[#173D6E] bg-[#173D6E] text-white" : "border-[#B9CAD8] bg-white text-[#405D79] hover:bg-blue-50"}`}>Todos ({availableStockRows.length})</button><button type="button" onClick={() => setAvailableDestinationFilter("SEM_DESTINO")} className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[10px] font-black transition ${availableDestinationFilter === "SEM_DESTINO" ? "border-amber-600 bg-amber-600 text-white" : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"}`}><AlertTriangle className="h-3.5 w-3.5" />Sem contrato com saldo ({noDestinationCount})</button><button type="button" onClick={() => setAvailableDestinationFilter("SALDO_INSUFICIENTE")} className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[10px] font-black transition ${availableDestinationFilter === "SALDO_INSUFICIENTE" ? "border-orange-900 bg-orange-900 text-white" : "border-orange-700 bg-orange-100 text-orange-950 hover:bg-orange-200"}`}><AlertTriangle className="h-3.5 w-3.5" />Saldo insuficiente ({insufficientBalanceCount})</button></div><div className="max-h-[66vh] overflow-auto"><Table><TableHeader className="sticky top-0 z-10 bg-[#EDF3F7]"><TableRow><SortableTableHead label="Produto" sortKey="PRODUTO" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} /><SortableTableHead label="Descrição" sortKey="DESCRICAO" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} /><SortableTableHead label="Estoque físico" sortKey="ESTOQUE" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="OP" sortKey="OP" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Manual" sortKey="MANUAL" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Livre" sortKey="LIVRE" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Contratos com saldo" sortKey="CONTRATOS" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="center" /><TableHead className="text-right">Ação</TableHead></TableRow></TableHeader><TableBody>{filteredAvailableStockRows.length === 0 ? <TableRow><TableCell colSpan={8} className="h-28 text-center text-sm font-semibold text-[#667B90]">Nenhum produto encontrado para este filtro.</TableCell></TableRow> : filteredAvailableStockRows.map(({ item, relatedContractCount, eligibleContractCount, eligibleBalance }) => <AvailableStockRows key={item.SEQPRODUTO} item={item} candidateCount={eligibleContractCount} relatedContractCount={relatedContractCount} eligibleBalance={eligibleBalance} onSelect={onSelectProduct} />)}</TableBody></Table></div></CardContent></Card>
+        <Card className="overflow-hidden border-[#CBD8E3] shadow-sm"><CardContent className="p-0"><WorkspaceToolbar title={stockMode === "SEM_VENDA" ? "Estoque sem venda" : "Produtos disponíveis para alocação"} description={stockMode === "SEM_VENDA" ? "Revise os produtos sem destino comercial e direcione-os quando surgir um contrato com saldo." : "Selecione um produto para comparar os contratos candidatos."} search={search} onSearchChange={onSearchChange} syncing={syncing} onSync={onSync} actions={<div className="flex gap-2"><div className="grid h-10 grid-cols-2 overflow-hidden rounded-md border border-[#AFC1D1] bg-white shadow-sm"><button type="button" aria-pressed={stockMode === "ALOCACAO"} onClick={() => { setStockMode("ALOCACAO"); onSelectProduct(null); }} className={`min-w-[150px] px-3 text-[10px] font-black transition ${stockMode === "ALOCACAO" ? "bg-[#173D6E] text-white" : "bg-white text-[#304D68] hover:bg-[#F1F5F8]"}`}>Alocação de estoque</button><button type="button" aria-pressed={stockMode === "SEM_VENDA"} onClick={() => { setStockMode("SEM_VENDA"); onSelectProduct(null); }} className={`min-w-[150px] border-l border-[#AFC1D1] px-3 text-[10px] font-black transition ${stockMode === "SEM_VENDA" ? "bg-[#173D6E] text-white" : "bg-white text-[#304D68] hover:bg-[#F1F5F8]"}`}>Estoque sem venda ({availableStockRows.filter(({ item }) => item.SEM_VENDA).length})</button></div></div>} /><div className="flex flex-wrap items-center gap-2 border-y border-[#DCE5ED] bg-[#F8FAFC] px-4 py-3"><span className="mr-1 flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-[#526A80]"><SlidersHorizontal className="h-3.5 w-3.5" />Destino do estoque</span><button type="button" onClick={() => setAvailableDestinationFilter("TODOS")} className={`rounded-full border px-3 py-1.5 text-[10px] font-black transition ${availableDestinationFilter === "TODOS" ? "border-[#173D6E] bg-[#173D6E] text-white" : "border-[#B9CAD8] bg-white text-[#405D79] hover:bg-blue-50"}`}>Todos ({stockRowsForMode.length})</button><button type="button" onClick={() => setAvailableDestinationFilter("SEM_DESTINO")} className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[10px] font-black transition ${availableDestinationFilter === "SEM_DESTINO" ? "border-amber-600 bg-amber-600 text-white" : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"}`}><AlertTriangle className="h-3.5 w-3.5" />Sem contrato com saldo ({noDestinationCount})</button><button type="button" onClick={() => setAvailableDestinationFilter("SALDO_INSUFICIENTE")} className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[10px] font-black transition ${availableDestinationFilter === "SALDO_INSUFICIENTE" ? "border-orange-900 bg-orange-900 text-white" : "border-orange-700 bg-orange-100 text-orange-950 hover:bg-orange-200"}`}><AlertTriangle className="h-3.5 w-3.5" />Saldo insuficiente ({insufficientBalanceCount})</button></div><div className="max-h-[66vh] overflow-auto"><Table><TableHeader className="sticky top-0 z-10 bg-[#EDF3F7]"><TableRow><SortableTableHead label="Produto" sortKey="PRODUTO" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} /><SortableTableHead label="Descrição" sortKey="DESCRICAO" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} /><SortableTableHead label="Estoque físico" sortKey="ESTOQUE" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="OP" sortKey="OP" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Manual" sortKey="MANUAL" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Livre" sortKey="LIVRE" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Contratos com saldo" sortKey="CONTRATOS" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="center" /><TableHead className="text-right">Ação</TableHead></TableRow></TableHeader><TableBody>{filteredAvailableStockRows.length === 0 ? <TableRow><TableCell colSpan={8} className="h-28 text-center text-sm font-semibold text-[#667B90]">Nenhum produto encontrado para este filtro.</TableCell></TableRow> : filteredAvailableStockRows.map(({ item, relatedContractCount, eligibleContractCount, eligibleBalance }) => <AvailableStockRows key={item.SEQPRODUTO} item={item} candidateCount={eligibleContractCount} relatedContractCount={relatedContractCount} eligibleBalance={eligibleBalance} onSelect={onSelectProduct} saving={saving === `stock-treatment-${item.SEQPRODUTO}`} canSaveSemVenda={stockTreatmentConfigured} onToggleSemVenda={() => onSaveTreatment(item, { sem_venda: !item.SEM_VENDA })} />)}</TableBody></Table></div></CardContent></Card>
       </> : <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(250px,0.68fr)_minmax(400px,1.18fr)_minmax(285px,0.78fr)]">
         <ProductAllocationQueue
           product={selectedStock}
@@ -3059,9 +3434,21 @@ function ModernStockOperationsLayout({
           onRemove={onRemoveQueue}
         />
         <Card className="h-fit border-[#CBD8E3] shadow-sm"><CardContent className="space-y-3 p-3"><button type="button" onClick={() => onSelectProduct(null)} className="text-[10px] font-black text-blue-700 hover:underline">← Escolher outro produto</button><div className="rounded-lg border border-blue-200 bg-blue-50 p-3"><p className="font-mono text-xs font-black text-blue-700">{selectedStock.SEQPRODUTO}</p><p className="mt-1 text-sm font-black leading-tight text-[#102F53]">{selectedStock.DESCRPRODUTO}</p></div><div><h3 className="text-xs font-black text-[#102F53]">Distribuição do peso no estoque</h3><div className="mt-2 flex h-5 overflow-hidden rounded-md bg-[#E6EDF3]">{stockSegments.map((segment) => <div key={segment.label} className={segment.color} style={{ width: `${stockTotal > 0 ? Math.max(0, segment.value / stockTotal * 100) : 0}%` }} title={`${segment.label}: ${formatKg(segment.value)}`} />)}</div><div className="mt-2 space-y-1">{stockSegments.map((segment) => <SummaryLine key={segment.label} label={segment.label} value={formatKg(segment.value)} />)}</div></div><div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3"><p className="text-[9px] font-black uppercase tracking-wider text-emerald-700">Estoque realmente livre</p><p className="mt-1 text-xl font-black text-emerald-800">{formatKg(selectedStock.PESO_LIVRE_VERTICE)}</p></div><div><h3 className="text-xs font-black text-[#102F53]">Lotes livres do produto</h3><div className="mt-2 overflow-x-auto rounded-lg border border-[#D8E2EA]"><Table className="text-[10px]"><TableHeader className="bg-[#EDF3F7]"><TableRow><SortableTableHead label="Produção" sortKey="DATA" sort={lotSort} onSort={(key) => setLotSort((current) => nextTableSort(current, key))} /><SortableTableHead label="Peso" sortKey="PESO" sort={lotSort} onSort={(key) => setLotSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Situação" sortKey="SITUACAO" sort={lotSort} onSort={(key) => setLotSort((current) => nextTableSort(current, key))} /></TableRow></TableHeader><TableBody>{sortedLots.map((lot, index) => <TableRow key={lot.CHAVE_LOTE || index}><TableCell className="text-[10px] font-bold">{formatDate(lot.DTAPRODUCAO)}</TableCell><TableCell className="text-right text-[10px] font-black">{formatKg(lot.PESO_LIVRE_ESTIMADO)}</TableCell><TableCell><ValidityBadge status={lot.SITUACAO_VALIDADE} /></TableCell></TableRow>)}</TableBody></Table></div></div></CardContent></Card>
-        <Card className="min-w-0 overflow-hidden border-[#CBD8E3] shadow-sm"><CardContent className="p-0"><div className="border-b border-[#DCE5ED] px-3 py-3"><h2 className="text-base font-black text-[#102F53]">Contratos candidatos</h2><p className="text-[10px] text-[#667B90]">Produtos que utilizam o SEQPRODUTO {selectedStock.SEQPRODUTO}</p></div><div className="overflow-x-auto p-2">{selectedContracts.length === 0 ? <div className="rounded-lg border border-dashed p-6 text-center text-xs font-semibold text-[#6B7F92]">Nenhum contrato ativo possui este produto.</div> : <div className="min-w-[560px] space-y-1.5"><div className="grid grid-cols-[auto_0.7fr_1.25fr_0.8fr_0.8fr_0.8fr] items-center gap-2 px-2 text-[8px] font-black uppercase tracking-wider text-[#526A80]"><span className="w-3" /><CandidateSortButton label="Contrato" sortKey="CONTRATO" sort={candidateSort} onSort={(key) => setCandidateSort((current) => nextTableSort(current, key))} /><CandidateSortButton label="Cliente" sortKey="CLIENTE" sort={candidateSort} onSort={(key) => setCandidateSort((current) => nextTableSort(current, key))} /><CandidateSortButton label="Embarque" sortKey="EMBARQUE" sort={candidateSort} onSort={(key) => setCandidateSort((current) => nextTableSort(current, key))} /><CandidateSortButton label="Saldo" sortKey="SALDO" sort={candidateSort} onSort={(key) => setCandidateSort((current) => nextTableSort(current, key))} align="right" /><CandidateSortButton label="Liberado" sortKey="ELEGIVEL" sort={candidateSort} onSort={(key) => setCandidateSort((current) => nextTableSort(current, key))} align="right" /></div>{sortedCandidates.map(({ contract, product }) => { const key = candidateKey(contract.SEQCONTRATO, product.SEQPRODUTO); const selectedRow = key === selectedCandidateKey; const eligibility = Number(product.PESO_ESTOQUE_ELEGIVEL || 0); return <button type="button" key={key} onClick={() => setSelectedCandidateKey(key)} className={`grid w-full grid-cols-[auto_0.7fr_1.25fr_0.8fr_0.8fr_0.8fr] items-center gap-2 rounded-lg border p-2 text-left ${selectedRow ? "border-blue-500 bg-blue-50 ring-1 ring-blue-200" : "border-[#D3DEE7] bg-white hover:bg-[#F7FAFC]"}`}><span className={`h-3 w-3 rounded-full border-2 ${selectedRow ? "border-blue-600 bg-blue-600 ring-2 ring-blue-100" : "border-[#AFC1D1]"}`} /><span className="font-mono text-[10px] font-black text-[#173D6E]">{contract.NROCONTRATO}</span><span className="truncate text-[10px] font-bold text-[#304D68]">{contract.NOMERAZAO}</span><span className="text-[10px] font-bold text-[#526A80]">{formatDate(contract.DTA_EMBARQUE_PLANEJADA || contract.DTA_EMBARQUE_ERP)}</span><span className="text-right text-[10px] font-black text-orange-700">{formatKg(product.SALDO_CONTRATO)}</span><span className="text-right text-[10px] font-black text-emerald-700">{formatKg(eligibility)}</span></button>; })}</div>}{selectedCandidate && <CandidateContractDetails contract={selectedCandidate.contract} selectedProductId={selectedStock.SEQPRODUTO} />}</div>{selectedCandidate && Number(selectedCandidate.product.PESO_ESTOQUE_INCOMPATIVEL || 0) > 0 && <div className="m-2 flex flex-col gap-2 rounded-lg border border-orange-200 bg-orange-50 p-2 text-[10px] font-semibold text-orange-900 sm:flex-row sm:items-center sm:justify-between"><span><AlertTriangle className="mr-1 inline h-3.5 w-3.5" />{formatKg(selectedCandidate.product.PESO_ESTOQUE_INCOMPATIVEL)} estão retidos por terem mais de seis meses ou não possuírem data rastreável.</span><Button type="button" size="sm" variant="outline" onClick={() => onReviewProduct(selectedStock.SEQPRODUTO)} className="h-8 shrink-0 border-orange-300 bg-white text-[10px] text-orange-900 hover:bg-orange-100"><CalendarDays className="mr-1 h-3.5 w-3.5" />Revisar datas</Button></div>}</CardContent></Card>
+        <Card className="min-w-0 overflow-hidden border-[#CBD8E3] shadow-sm"><CardContent className="p-0"><div className="border-b border-[#DCE5ED] px-3 py-3"><h2 className="text-base font-black text-[#102F53]">Contratos candidatos</h2><p className="text-[10px] text-[#667B90]">Produtos que utilizam o SEQPRODUTO {selectedStock.SEQPRODUTO}</p></div><div className="overflow-x-auto p-2">{selectedContracts.length === 0 ? <div className="rounded-lg border border-dashed p-6 text-center text-xs font-semibold text-[#6B7F92]">Nenhum contrato ativo possui este produto.</div> : <div className="min-w-[560px] space-y-1.5"><div className="grid grid-cols-[auto_0.7fr_1.25fr_0.8fr_0.8fr_0.8fr] items-center gap-2 px-2 text-[8px] font-black uppercase tracking-wider text-[#526A80]"><span className="w-3" /><CandidateSortButton label="Contrato" sortKey="CONTRATO" sort={candidateSort} onSort={(key) => setCandidateSort((current) => nextTableSort(current, key))} /><CandidateSortButton label="Cliente" sortKey="CLIENTE" sort={candidateSort} onSort={(key) => setCandidateSort((current) => nextTableSort(current, key))} /><CandidateSortButton label="Embarque" sortKey="EMBARQUE" sort={candidateSort} onSort={(key) => setCandidateSort((current) => nextTableSort(current, key))} /><CandidateSortButton label="Saldo" sortKey="SALDO" sort={candidateSort} onSort={(key) => setCandidateSort((current) => nextTableSort(current, key))} align="right" /><CandidateSortButton label="Pode adicionar" sortKey="ELEGIVEL" sort={candidateSort} onSort={(key) => setCandidateSort((current) => nextTableSort(current, key))} align="right" /></div>{sortedCandidates.map(({ contract, product }) => { const key = candidateKey(contract.SEQCONTRATO, product.SEQPRODUTO); const selectedRow = key === selectedCandidateKey; const eligibility = suggestedManualAddition(product); return <button type="button" key={key} onClick={() => setSelectedCandidateKey(key)} className={`grid w-full grid-cols-[auto_0.7fr_1.25fr_0.8fr_0.8fr_0.8fr] items-center gap-2 rounded-lg border p-2 text-left ${selectedRow ? "border-blue-500 bg-blue-50 ring-1 ring-blue-200" : "border-[#D3DEE7] bg-white hover:bg-[#F7FAFC]"}`}><span className={`h-3 w-3 rounded-full border-2 ${selectedRow ? "border-blue-600 bg-blue-600 ring-2 ring-blue-100" : "border-[#AFC1D1]"}`} /><span className="font-mono text-[10px] font-black text-[#173D6E]">{contract.NROCONTRATO}</span><span className="truncate text-[10px] font-bold text-[#304D68]">{contract.NOMERAZAO}</span><span className="text-[10px] font-bold text-[#526A80]">{formatDate(contract.DTA_EMBARQUE_PLANEJADA || contract.DTA_EMBARQUE_ERP)}</span><span className="text-right text-[10px] font-black text-orange-700">{formatKg(product.SALDO_CONTRATO)}</span><span className="text-right text-[10px] font-black text-emerald-700">{formatKg(eligibility)}</span></button>; })}</div>}{selectedCandidate && <CandidateContractDetails contract={selectedCandidate.contract} selectedProductId={selectedStock.SEQPRODUTO} />}</div>{selectedCandidate && Number(selectedCandidate.product.PESO_ESTOQUE_INCOMPATIVEL || 0) > 0 && <div className="m-2 flex flex-col gap-2 rounded-lg border border-orange-200 bg-orange-50 p-2 text-[10px] font-semibold text-orange-900 sm:flex-row sm:items-center sm:justify-between"><span><AlertTriangle className="mr-1 inline h-3.5 w-3.5" />{formatKg(selectedCandidate.product.PESO_ESTOQUE_INCOMPATIVEL)} estão retidos por terem mais de seis meses ou não possuírem data rastreável.</span><Button type="button" size="sm" variant="outline" onClick={() => onReviewProduct(selectedStock.SEQPRODUTO)} className="h-8 shrink-0 border-orange-300 bg-white text-[10px] text-orange-900 hover:bg-orange-100"><CalendarDays className="mr-1 h-3.5 w-3.5" />Revisar datas</Button></div>}</CardContent></Card>
         <AllocationEditor candidate={selectedCandidate} selectedStock={selectedStock} configured={configured} saving={saving} reservationInputs={reservationInputs} setReservationInputs={setReservationInputs} onSave={onSaveReservation} onReviewDates={() => onReviewProduct(selectedStock.SEQPRODUTO)} />
       </div>}
+      <QueueManagementDialog
+        open={queueManagerOpen}
+        onOpenChange={onQueueManagerOpenChange}
+        stock={stock}
+        contracts={contracts}
+        queueItems={queueItems}
+        configured={queueConfigured}
+        saving={saving}
+        onAdd={onAddQueue}
+        onMove={onMoveQueue}
+        onRemove={onRemoveQueue}
+      />
     </div>;
   }
 
@@ -3150,7 +3537,6 @@ function ModernStockOperationsLayout({
 
   const semData = reviewRows.filter(({ lot }) => !lot.DTAPRODUCAO || lot.SITUACAO_VALIDADE === "SEM_DATA");
   const olderThanSixMonths = reviewRows.filter(({ lot }) => lot.SITUACAO_VALIDADE === "INCOMPATIVEL");
-  const undefinedDecision = reviewRows.filter(({ lot }) => !lot.DECISAO_LOTE);
   const reprocessing = reviewRows.filter(({ lot }) => lot.DECISAO_LOTE === "REPROCESSO");
   const separated = reviewRows.filter(({ lot }) => lot.DECISAO_LOTE === "SEPARADO");
   const released = reviewRows.filter(({ lot }) => lot.DECISAO_LOTE === "DISPONIVEL" || lot.DECISAO_LOTE === "ALOCAR");
@@ -3165,9 +3551,22 @@ function ModernStockOperationsLayout({
     <ReviewDecisionFilter
       value={reviewDecisionFilter}
       onChange={setReviewDecisionFilter}
-      counts={{ TODOS: reviewRows.length, A_DEFINIR: undefinedDecision.length, REPROCESSO: reprocessing.length, SEPARADO: separated.length, DISPONIVEL: released.length }}
+      counts={{
+        TODOS: reviewRowsByAge.length,
+        A_DEFINIR: reviewRowsByAge.filter(({ lot }) => !lot.DECISAO_LOTE).length,
+        REPROCESSO: reviewRowsByAge.filter(({ lot }) => lot.DECISAO_LOTE === "REPROCESSO").length,
+        SEPARADO: reviewRowsByAge.filter(({ lot }) => lot.DECISAO_LOTE === "SEPARADO").length,
+        DISPONIVEL: reviewRowsByAge.filter(({ lot }) => lot.DECISAO_LOTE === "DISPONIVEL" || lot.DECISAO_LOTE === "ALOCAR").length,
+      }}
+      search={search}
+      onSearchChange={onSearchChange}
+      ageFrom={reviewAgeFrom}
+      ageTo={reviewAgeTo}
+      onAgeFromChange={setReviewAgeFrom}
+      onAgeToChange={setReviewAgeTo}
+      syncing={syncing}
+      onSync={onSync}
     />
-    <WorkspaceToolbar title="Lotes que exigem decisão" description="Produtos acima de seis meses ou sem data ficam fora do estoque livre até uma decisão operacional." search={search} onSearchChange={onSearchChange} syncing={syncing} onSync={onSync} />
     <Card className="border-[#CBD8E3] shadow-sm"><CardContent className="p-4">
       <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
         <div className="grid flex-1 gap-3 sm:grid-cols-3">
@@ -3182,18 +3581,19 @@ function ModernStockOperationsLayout({
         </div>
       </div>
     </CardContent></Card>
-    <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.05fr)_minmax(390px,0.85fr)]">
+    <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(340px,0.72fr)]">
       <Card className="min-w-0 overflow-hidden border-[#CBD8E3]"><CardContent className="p-0"><div className="max-h-[68vh] overflow-auto">
-        <Table className="min-w-[760px]"><TableHeader className="sticky top-0 z-10 bg-[#EDF3F7]"><TableRow>
+        <Table className="min-w-[840px]"><TableHeader className="sticky top-0 z-10 bg-[#EDF3F7]"><TableRow>
           <TableHead className="w-12 text-center"><input type="checkbox" checked={allVisibleReviewRowsSelected} onChange={toggleAllVisibleReviewRows} aria-label="Marcar todas as linhas visíveis" className="h-4 w-4 cursor-pointer accent-[#173D6E]" /></TableHead>
           <SortableTableHead label="Produto" sortKey="PRODUTO" sort={reviewSort} onSort={(key) => setReviewSort((current) => nextTableSort(current, key))} />
           <SortableTableHead label="Lote" sortKey="LOTE" sort={reviewSort} onSort={(key) => setReviewSort((current) => nextTableSort(current, key))} />
           <SortableTableHead label="Produção" sortKey="DATA" sort={reviewSort} onSort={(key) => setReviewSort((current) => nextTableSort(current, key))} />
+          <SortableTableHead label="Meses de produção" sortKey="MESES" sort={reviewSort} onSort={(key) => setReviewSort((current) => nextTableSort(current, key))} align="center" />
           <SortableTableHead label="Peso retido" sortKey="PESO" sort={reviewSort} onSort={(key) => setReviewSort((current) => nextTableSort(current, key))} align="right" />
           <SortableTableHead label="Contratos ativos" sortKey="CONTRATOS" sort={reviewSort} onSort={(key) => setReviewSort((current) => nextTableSort(current, key))} align="center" />
           <SortableTableHead label="Motivo" sortKey="MOTIVO" sort={reviewSort} onSort={(key) => setReviewSort((current) => nextTableSort(current, key))} />
           <TableHead className="text-center">Ação</TableHead>
-        </TableRow></TableHeader><TableBody>{sortedReviewRows.length === 0 ? <TableRow><TableCell colSpan={8} className="h-28 text-center text-sm font-semibold text-[#667B90]">Nenhum item encontrado para esta decisão.</TableCell></TableRow> : sortedReviewRows.map(({ item, lot }) => {
+        </TableRow></TableHeader><TableBody>{sortedReviewRows.length === 0 ? <TableRow><TableCell colSpan={9} className="h-28 text-center text-sm font-semibold text-[#667B90]">Nenhum item encontrado para os filtros informados.</TableCell></TableRow> : sortedReviewRows.map(({ item, lot }) => {
           const key = lot.CHAVE_LOTE || `${item.SEQPRODUTO}-${lot.DTAPRODUCAO}-${lot.LOTE}-${lot.SEQEMBALAGEM}`;
           const relatedContracts = compatibleContractsForLot(item.SEQPRODUTO, lot.DTAPRODUCAO, contracts);
           return <TableRow key={key} onClick={() => setSelectedReviewKey(key)} className={`cursor-pointer ${key === selectedReviewKey ? "bg-red-50 ring-1 ring-inset ring-red-200" : "hover:bg-[#F7FAFC]"}`}>
@@ -3201,6 +3601,7 @@ function ModernStockOperationsLayout({
             <TableCell><p className="font-mono text-xs font-black text-[#173D6E]">{item.SEQPRODUTO}</p><p className="max-w-[180px] truncate text-[10px] font-bold text-[#526A80]">{item.DESCRPRODUTO}</p><LotDecisionBadge decision={lot.DECISAO_LOTE} /></TableCell>
             <TableCell className="text-xs font-bold">{lot.LOTE || "Sem lote"}</TableCell>
             <TableCell className="text-xs font-bold">{formatDate(lot.DTAPRODUCAO)}</TableCell>
+            <TableCell className="text-center text-xs font-black text-[#304D68]">{productionAgeMonths(lot.DTAPRODUCAO) === null ? "Sem data" : `${productionAgeMonths(lot.DTAPRODUCAO)} meses`}</TableCell>
             <TableCell className="text-right text-xs font-black">{formatKg(lot.PESO_LIVRE_ESTIMADO)}</TableCell>
             <TableCell className="text-center text-xs font-black">{relatedContracts.length}</TableCell>
             <TableCell><ValidityBadge status={lot.SITUACAO_VALIDADE} /></TableCell>
@@ -3232,7 +3633,7 @@ function ModernStockOperationsLayout({
   </div>;
 }
 
-function AvailableStockRows({ item, candidateCount, relatedContractCount, eligibleBalance, onSelect }: { item: ContractStock; candidateCount: number; relatedContractCount: number; eligibleBalance: number; onSelect: (productId: number | null) => void }) {
+function AvailableStockRows({ item, candidateCount, relatedContractCount, eligibleBalance, onSelect, saving, canSaveSemVenda, onToggleSemVenda }: { item: ContractStock; candidateCount: number; relatedContractCount: number; eligibleBalance: number; onSelect: (productId: number | null) => void; saving: boolean; canSaveSemVenda: boolean; onToggleSemVenda: () => Promise<void> }) {
   const [destinationAlertOpen, setDestinationAlertOpen] = useState(false);
   const oldReleased = releasedOldStockWeight(item);
   const totalFree = Math.max(0, Number(item.PESO_LIVRE_VERTICE || 0));
@@ -3253,7 +3654,7 @@ function AvailableStockRows({ item, candidateCount, relatedContractCount, eligib
       ? "bg-amber-50/60 hover:bg-amber-50"
       : "";
 
-  const action = (label = "Analisar e alocar") => <TableCell className="text-right"><Button variant="outline" size="sm" onClick={() => onSelect(item.SEQPRODUTO)} className="border-[#8FB1CE] text-[#174A78]"><Boxes className="mr-2 h-3.5 w-3.5" />{label}</Button></TableCell>;
+  const action = (label = "Analisar e alocar") => <TableCell className="text-right"><div className="flex items-center justify-end gap-1.5"><Button type="button" variant="outline" size="sm" disabled={!canSaveSemVenda || saving} onClick={() => void onToggleSemVenda()} className={item.SEM_VENDA ? "border-slate-400 bg-slate-100 px-2 text-[10px] font-black text-slate-800 hover:bg-slate-200" : "border-orange-300 bg-orange-50 px-2 text-[10px] font-black text-orange-900 hover:bg-orange-100"} title={item.SEM_VENDA ? "Retirar este produto do estoque sem venda" : "Direcionar este produto para o estoque sem venda"}><ArchiveX className={`mr-1 h-3.5 w-3.5 ${saving ? "animate-pulse" : ""}`} />{saving ? "Salvando..." : item.SEM_VENDA ? "Retirar sem venda" : "Sem venda"}</Button><Button variant="outline" size="sm" onClick={() => onSelect(item.SEQPRODUTO)} className="border-[#8FB1CE] text-[#174A78]"><Boxes className="mr-2 h-3.5 w-3.5" />{label}</Button></div></TableCell>;
   const allocationCells = <><NumberCell value={item.PESO_ATRELADO_ORDEM} /><NumberCell value={item.PESO_RESERVADO_VERTICE} /></>;
   const description = (badge?: "REGULAR" | "ANTIGO") => <TableCell><div className="flex min-w-0 items-center gap-2">{hasDestinationAlert && <button type="button" onClick={(event) => { event.stopPropagation(); setDestinationAlertOpen(true); }} className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border shadow-sm transition ${alertButtonClass}`} title={hasInsufficientBalance ? "Contratos com saldo insuficiente para o estoque livre" : "Estoque livre sem contrato com saldo"} aria-label={`Explicar a situação comercial do produto ${item.SEQPRODUTO}`}><AlertTriangle className="h-4 w-4" /></button>}<p className="min-w-0 truncate text-xs font-bold text-[#304D68]" title={item.DESCRPRODUTO}>{item.DESCRPRODUTO}</p></div>{badge === "REGULAR" && <span className="mt-1 inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[8px] font-black uppercase text-emerald-700">Estoque regular</span>}{badge === "ANTIGO" && <span className="mt-1 inline-flex rounded-full border border-orange-300 bg-white px-2 py-0.5 text-[8px] font-black uppercase text-orange-800">Produto antigo liberado</span>}{!badge && hasOldReleased && <span className="ml-2 inline-flex rounded-full border border-orange-300 bg-orange-50 px-2 py-1 text-[9px] font-black uppercase text-orange-800">Produto antigo liberado</span>}</TableCell>;
   const destinationDialog = <Dialog open={destinationAlertOpen} onOpenChange={setDestinationAlertOpen}><DialogContent className={`max-w-lg ${hasInsufficientBalance ? "border-orange-700" : "border-amber-300"}`}><DialogHeader><DialogTitle className={`flex items-center gap-2 ${hasInsufficientBalance ? "text-orange-950" : "text-amber-900"}`}><AlertTriangle className="h-5 w-5" />{hasInsufficientBalance ? "Saldo dos contratos insuficiente" : "Estoque livre sem contrato com saldo"}</DialogTitle><DialogDescription>Produto {item.SEQPRODUTO} · {item.DESCRPRODUTO}</DialogDescription></DialogHeader><div className="space-y-3"><div className="grid grid-cols-2 gap-2"><AllocationSummary label="Estoque realmente livre" value={totalFree} className="border-emerald-200 bg-emerald-50 text-emerald-800" /><AllocationSummary label={hasInsufficientBalance ? "Peso que ficará sem venda" : "Peso sem destino"} value={hasInsufficientBalance ? uncoveredWeight : totalFree} className={hasInsufficientBalance ? "border-orange-700 bg-orange-100 text-orange-950" : "border-amber-200 bg-amber-50 text-amber-900"} /></div>{hasInsufficientBalance ? <div className="rounded-lg border border-orange-700 bg-orange-100 p-4 text-sm font-semibold leading-6 text-orange-950">Existem {candidateCount} contrato(s) com saldo, somando {formatKg(eligibleBalance)}. Como o estoque livre é de {formatKg(totalFree)}, ainda sobrarão {formatKg(uncoveredWeight)} sem venda após atender todos esses contratos.</div> : <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm font-semibold leading-6 text-amber-950">{relatedContractCount === 0 ? "Este produto não aparece em nenhum contrato ativo. Por isso, o estoque livre ainda não possui um destino para alocação." : `Este produto aparece em ${relatedContractCount} contrato(s), mas todos estão sem saldo pendente. O estoque só poderá ser alocado quando existir um contrato ativo com saldo para este produto.`}</div>}</div><div className="flex justify-end"><Button type="button" onClick={() => setDestinationAlertOpen(false)} className="bg-[#173D6E] text-white hover:bg-[#102F53]">Entendi</Button></div></DialogContent></Dialog>;
@@ -3312,8 +3713,96 @@ function CandidateContractDetails({ contract, selectedProductId }: { contract: E
   );
 }
 
-function WorkspaceToolbar({ title, description, search, onSearchChange, syncing, onSync }: { title: string; description: string; search: string; onSearchChange: (value: string) => void; syncing: boolean; onSync: () => Promise<void> }) {
-  return <Card className="border-[#CBD8E3] shadow-sm"><CardContent className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between"><div><h2 className="text-lg font-black text-[#102F53]">{title}</h2><p className="text-xs text-[#667B90]">{description}</p></div><div className="flex flex-col gap-2 sm:flex-row"><div className="relative min-w-[280px]"><Search className="absolute left-3 top-2.5 h-4 w-4 text-[#8396A9]" /><Input value={search} onChange={(event) => onSearchChange(event.target.value)} className="pl-9" placeholder="Produto, contrato ou cliente" /></div><Button variant="outline" onClick={() => void onSync()} disabled={syncing} className="border-[#AFC1D1] text-[#174A78]"><RefreshCw className={`mr-2 h-4 w-4 ${syncing ? "animate-spin" : ""}`} />{syncing ? "Atualizando..." : "Atualizar análise"}</Button></div></CardContent></Card>;
+function WorkspaceToolbar({ title, description, search, onSearchChange, syncing, onSync, actions }: { title: string; description: string; search: string; onSearchChange: (value: string) => void; syncing: boolean; onSync: () => Promise<void>; actions?: React.ReactNode }) {
+  return <Card className="border-[#CBD8E3] shadow-sm"><CardContent className="flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between"><div><h2 className="text-lg font-black text-[#102F53]">{title}</h2><p className="text-xs text-[#667B90]">{description}</p></div><div className="flex flex-col gap-2 sm:flex-row"><div className="relative min-w-[280px]"><Search className="absolute left-3 top-2.5 h-4 w-4 text-[#8396A9]" /><Input value={search} onChange={(event) => onSearchChange(event.target.value)} className="pl-9" placeholder="Produto, contrato ou cliente" /></div>{actions}<Button variant="outline" onClick={() => void onSync()} disabled={syncing} className="border-[#AFC1D1] text-[#174A78]"><RefreshCw className={`mr-2 h-4 w-4 ${syncing ? "animate-spin" : ""}`} />{syncing ? "Atualizando..." : "Atualizar análise"}</Button></div></CardContent></Card>;
+}
+
+function QueueManagementDialog({ open, onOpenChange, stock, contracts, queueItems, configured, saving, onAdd, onMove, onRemove }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  stock: ContractStock[];
+  contracts: ExportContract[];
+  queueItems: ContractProductQueueItem[];
+  configured: boolean;
+  saving: string | null;
+  onAdd: (productId: number, contractId: number) => Promise<void>;
+  onMove: (item: ContractProductQueueItem, direction: "CIMA" | "BAIXO") => Promise<void>;
+  onRemove: (item: ContractProductQueueItem) => Promise<void>;
+}) {
+  const [search, setSearch] = useState("");
+  const [selectedProductId, setSelectedProductId] = useState<number | null>(null);
+  const productCatalog = new Map<number, string>();
+  stock.forEach((item) => productCatalog.set(item.SEQPRODUTO, item.DESCRPRODUTO));
+  contracts.forEach((contract) => contract.PRODUTOS.forEach((product) => {
+    if (!productCatalog.has(product.SEQPRODUTO)) productCatalog.set(product.SEQPRODUTO, product.DESCRICAO);
+  }));
+  const activeItems = queueItems.filter((item) => item.STATUS === "ATIVO");
+  const queuedProductIds = Array.from(new Set(activeItems.map((item) => item.SEQPRODUTO)));
+  const normalizedSearch = normalizeSearch(search);
+  const visibleProducts = Array.from(productCatalog.entries())
+    .filter(([productId, description]) => !normalizedSearch
+      || String(productId).includes(normalizedSearch)
+      || normalizeSearch(description).includes(normalizedSearch))
+    .sort((first, second) => {
+      const firstQueued = queuedProductIds.includes(first[0]);
+      const secondQueued = queuedProductIds.includes(second[0]);
+      if (firstQueued !== secondQueued) return firstQueued ? -1 : 1;
+      return first[0] - second[0];
+    });
+  useEffect(() => {
+    if (!open) return;
+    if (selectedProductId !== null && productCatalog.has(selectedProductId)) return;
+    setSelectedProductId(queuedProductIds[0] ?? visibleProducts[0]?.[0] ?? null);
+  }, [open, queueItems.length, stock.length, contracts.length]);
+  const selectedDescription = selectedProductId == null ? "" : productCatalog.get(selectedProductId) || "Produto não identificado";
+  const selectedQueue = activeItems
+    .filter((item) => item.SEQPRODUTO === selectedProductId)
+    .sort((first, second) => first.POSICAO - second.POSICAO);
+  const selectedCandidates = selectedProductId == null ? [] : contracts
+    .map((contract) => ({
+      contract,
+      product: contract.PRODUTOS.find((product) => product.SEQPRODUTO === selectedProductId),
+    }))
+    .filter((entry): entry is { contract: ExportContract; product: ContractProduct } => Boolean(entry.product))
+    .filter(({ product }) => Number(product.SALDO_CONTRATO || 0) > 0.0005)
+    .sort((first, second) => compareContracts(first.contract, second.contract, { key: "DTA_EMBARQUE_PLANEJADA", direction: "asc" }));
+  const queuedContractIds = new Set(selectedQueue.map((item) => item.SEQCONTRATO));
+  const selectedStock = selectedProductId == null ? null : stock.find((item) => item.SEQPRODUTO === selectedProductId) || null;
+
+  return <Dialog open={open} onOpenChange={onOpenChange}>
+    <DialogContent className="max-h-[92vh] max-w-[96vw] overflow-hidden border-[#CBD8E3] p-0 xl:max-w-6xl">
+      <DialogHeader className="border-b border-[#DCE5ED] bg-[#F7F9FB] px-5 py-4">
+        <DialogTitle className="flex items-center gap-2 text-[#173D6E]"><LockKeyhole className="h-5 w-5" />Gerenciar filas dos produtos</DialogTitle>
+        <DialogDescription>Organize a prioridade dos contratos por SEQPRODUTO ou crie uma nova fila vinculando o primeiro contrato.</DialogDescription>
+      </DialogHeader>
+      {!configured ? <div className="m-5 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm font-semibold text-amber-900">Execute <code>sql/migrar_fila_alocacao_contratos.sql</code> no banco para habilitar este painel.</div> : <div className="grid min-h-0 md:grid-cols-[310px_minmax(0,1fr)]">
+        <aside className="min-h-0 border-r border-[#DCE5ED] bg-[#F7F9FB] p-3">
+          <div className="relative"><Search className="absolute left-3 top-2.5 h-4 w-4 text-[#8396A9]" /><Input value={search} onChange={(event) => setSearch(event.target.value)} className="bg-white pl-9" placeholder="Pesquisar SEQPRODUTO" /></div>
+          <div className="mt-3 flex items-center justify-between text-[9px] font-black uppercase tracking-wider text-[#60758A]"><span>Produtos</span><span>{queuedProductIds.length} com fila</span></div>
+          <div className="mt-2 max-h-[65vh] space-y-1 overflow-auto pr-1">{visibleProducts.map(([productId, description]) => {
+            const count = activeItems.filter((item) => item.SEQPRODUTO === productId).length;
+            const selected = productId === selectedProductId;
+            return <button key={productId} type="button" onClick={() => setSelectedProductId(productId)} className={`w-full rounded-lg border p-2.5 text-left transition ${selected ? "border-blue-500 bg-blue-50 ring-1 ring-blue-200" : "border-[#D5E0E9] bg-white hover:bg-[#EDF4F9]"}`}><div className="flex items-center justify-between gap-2"><span className="font-mono text-xs font-black text-[#173D6E]">{productId}</span><span className={`rounded-full px-2 py-0.5 text-[8px] font-black uppercase ${count ? "bg-blue-100 text-blue-800" : "bg-slate-100 text-slate-600"}`}>{count ? `${count} contrato(s)` : "Nova fila"}</span></div><p className="mt-1 truncate text-[10px] font-bold text-[#60758A]" title={description}>{description}</p></button>;
+          })}</div>
+        </aside>
+        <section className="min-h-0 overflow-y-auto p-4">
+          {selectedProductId == null ? <div className="py-20 text-center text-sm font-semibold text-[#667B90]">Selecione um produto para gerenciar sua fila.</div> : <div className="space-y-4">
+            <div className="flex flex-col gap-3 rounded-xl border border-blue-200 bg-blue-50 p-4 sm:flex-row sm:items-center sm:justify-between"><div><p className="font-mono text-sm font-black text-blue-700">SEQPRODUTO {selectedProductId}</p><p className="mt-1 text-sm font-black text-[#173D6E]">{selectedDescription}</p></div><div className="grid grid-cols-2 gap-2 text-right"><MiniFact label="Contratos na fila" value={String(selectedQueue.length)} /><MiniFact label="Estoque livre" value={formatKg(selectedStock?.PESO_LIVRE_VERTICE)} /></div></div>
+            <div><div className="flex items-center justify-between"><div><h3 className="text-sm font-black text-[#102F53]">Ordem atual da fila</h3><p className="text-[10px] font-semibold text-[#667B90]">O estoque atende o primeiro contrato e depois segue a ordem abaixo.</p></div></div>{selectedQueue.length === 0 ? <div className="mt-2 rounded-lg border border-dashed border-blue-300 bg-blue-50/40 p-5 text-center text-xs font-semibold text-[#60758A]">Este produto ainda não possui fila. Adicione um contrato abaixo para criar.</div> : <div className="mt-2 space-y-2">{selectedQueue.map((item, index) => {
+              const contract = contracts.find((entry) => entry.SEQCONTRATO === item.SEQCONTRATO);
+              const product = contract?.PRODUTOS.find((entry) => entry.SEQPRODUTO === selectedProductId);
+              return <div key={item.ID_FILA_PRODUTO} className="flex items-center gap-3 rounded-lg border border-[#D5E0E9] bg-white p-3"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#173D6E] text-xs font-black text-white">{index + 1}</span><div className="min-w-0 flex-1"><p className="font-mono text-xs font-black text-[#173D6E]">{contract?.NROCONTRATO || `Contrato ${item.SEQCONTRATO}`}</p><p className="truncate text-[10px] font-semibold text-[#60758A]">{contract?.NOMERAZAO || "Contrato não localizado"}</p></div><p className="text-right text-xs font-black text-orange-700">{formatKg(product?.SALDO_CONTRATO)}</p><div className="flex gap-1"><Button type="button" size="icon" variant="outline" disabled={index === 0 || Boolean(saving)} onClick={() => void onMove(item, "CIMA")} className="h-8 w-8"><ArrowUp className="h-3.5 w-3.5" /></Button><Button type="button" size="icon" variant="outline" disabled={index === selectedQueue.length - 1 || Boolean(saving)} onClick={() => void onMove(item, "BAIXO")} className="h-8 w-8"><ArrowDown className="h-3.5 w-3.5" /></Button><Button type="button" size="icon" variant="outline" disabled={Boolean(saving)} onClick={() => void onRemove(item)} className="h-8 w-8 border-red-200 text-red-700"><X className="h-3.5 w-3.5" /></Button></div></div>;
+            })}</div>}</div>
+            <div className="border-t border-[#DCE5ED] pt-4"><h3 className="text-sm font-black text-[#102F53]">{selectedQueue.length ? "Adicionar outro contrato" : "Criar fila com um contrato"}</h3><p className="mt-1 text-[10px] font-semibold text-[#667B90]">São exibidos somente contratos ativos que possuem este produto e saldo pendente.</p><div className="mt-3 max-h-64 overflow-auto rounded-lg border border-[#D5E0E9]"><Table><TableHeader className="sticky top-0 bg-[#EDF3F7]"><TableRow><TableHead>Contrato / cliente</TableHead><TableHead>Embarque</TableHead><TableHead className="text-right">Saldo</TableHead><TableHead className="text-right">Ação</TableHead></TableRow></TableHeader><TableBody>{selectedCandidates.length === 0 ? <TableRow><TableCell colSpan={4} className="h-24 text-center text-xs font-semibold text-[#667B90]">Nenhum contrato com saldo disponível para este produto.</TableCell></TableRow> : selectedCandidates.map(({ contract, product }) => {
+              const alreadyQueued = queuedContractIds.has(contract.SEQCONTRATO);
+              const addKey = `queue-add-${selectedProductId}-${contract.SEQCONTRATO}`;
+              return <TableRow key={contract.SEQCONTRATO}><TableCell><p className="font-mono text-xs font-black text-[#173D6E]">{contract.NROCONTRATO}</p><p className="max-w-[280px] truncate text-[10px] font-semibold text-[#60758A]">{contract.NOMERAZAO}</p></TableCell><TableCell className="text-xs font-bold">{formatDate(contract.DTA_EMBARQUE_PLANEJADA || contract.DTA_EMBARQUE_ERP)}</TableCell><TableCell className="text-right text-xs font-black text-orange-700">{formatKg(product.SALDO_CONTRATO)}</TableCell><TableCell className="text-right"><Button type="button" size="sm" disabled={alreadyQueued || saving === addKey} onClick={() => void onAdd(selectedProductId, contract.SEQCONTRATO)} className="h-8 bg-[#173D6E] px-3 text-[10px] font-black text-white hover:bg-[#102F53]"><Plus className="mr-1 h-3.5 w-3.5" />{alreadyQueued ? "Na fila" : selectedQueue.length ? "Adicionar" : "Criar fila"}</Button></TableCell></TableRow>;
+            })}</TableBody></Table></div></div>
+          </div>}
+        </section>
+      </div>}
+    </DialogContent>
+  </Dialog>;
 }
 
 function ProductAllocationQueue({
@@ -3393,9 +3882,9 @@ function AllocationEditor({ candidate, selectedStock, configured, saving, reserv
   return <><Card className="h-fit border-[#CBD8E3] shadow-sm xl:sticky xl:top-4"><CardContent className="space-y-3 p-3">
     <div><h2 className="text-base font-black text-[#102F53]">Painel de alocação</h2><p className="text-[10px] text-[#667B90]">Transfira o peso disponível para este contrato.</p></div>
     <div className="rounded-xl border border-blue-200 bg-blue-50 p-3"><p className="font-mono text-sm font-black text-blue-700">Contrato {contract.NROCONTRATO}</p><p className="mt-1 text-xs font-bold text-[#304D68]">{contract.NOMERAZAO}</p><p className="mt-1 text-[10px] font-semibold text-[#60758A]">Produto {product.SEQPRODUTO} · embarque {formatDate(contract.DTA_EMBARQUE_PLANEJADA || contract.DTA_EMBARQUE_ERP)}</p></div>
-    <div className="space-y-2"><div className="flex items-center justify-between gap-3 text-xs"><span className="font-semibold text-[#60758A]">Saldo do contrato</span><strong className="font-black text-orange-700">{formatKg(product.SALDO_CONTRATO)}</strong></div><SummaryLine label="Estoque liberado" value={formatKg(product.PESO_ESTOQUE_ELEGIVEL)} /></div>
+    <div className="space-y-2"><div className="flex items-center justify-between gap-3 text-xs"><span className="font-semibold text-[#60758A]">Saldo do contrato</span><strong className="font-black text-orange-700">{formatKg(product.SALDO_CONTRATO)}</strong></div><SummaryLine label="Limite elegível do contrato" value={formatKg(product.PESO_ESTOQUE_ELEGIVEL)} /></div>
     <div className="grid grid-cols-2 gap-2">
-      <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3"><p className="text-[9px] font-black uppercase tracking-wider text-emerald-700">Disponível para alocar</p><p className="mt-1 text-xl font-black text-emerald-800">{formatKg(freeAfter)}</p><p className="mt-1 text-[9px] font-semibold text-emerald-700">Atual: {formatKg(selectedStock.PESO_LIVRE_VERTICE)}</p></div>
+      <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3"><p className="text-[9px] font-black uppercase tracking-wider text-emerald-700">Peso disponível para adicionar</p><p className="mt-1 text-xl font-black text-emerald-800">{formatKg(maximumAddition)}</p><p className="mt-1 text-[9px] font-semibold text-emerald-700">Selecionado agora: {formatKg(addition)}</p></div>
       <div className="rounded-xl border border-blue-200 bg-blue-50 p-3"><p className="text-[9px] font-black uppercase tracking-wider text-blue-700">Alocado manualmente</p><p className="mt-1 text-xl font-black text-blue-800">{formatKg(newManual)}</p><p className="mt-1 text-[9px] font-semibold text-blue-700">Atual: {formatKg(currentManual)}</p></div>
     </div>
     <div className="rounded-xl border border-[#CBD8E3] bg-white p-3">
@@ -3626,7 +4115,7 @@ function ReviewDecisionDetails({ item, lot, contracts, compatibleContracts, deci
         <div><h2 className="text-lg font-black text-[#102F53]">Detalhes do lote</h2><div className="mt-1 flex flex-wrap items-center gap-2"><p className="text-xs font-bold text-[#667B90]">{item.SEQPRODUTO} · {item.DESCRPRODUTO}</p><LotDecisionBadge decision={currentDecision} /></div></div>
         <ValidityBadge status={lot.SITUACAO_VALIDADE} />
       </div>
-      <div className="grid grid-cols-3 gap-2 rounded-xl border border-[#D5E0E9] bg-[#F7F9FB] p-3"><MiniFact label="Peso físico" value={formatKg(lot.PESO_FISICO)} /><MiniFact label="Peso livre" value={formatKg(lot.PESO_LIVRE_ESTIMADO)} /><MiniFact label="Produção" value={formatDate(lot.DTAPRODUCAO)} /></div>
+      <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#D5E0E9] bg-[#F7F9FB] p-3"><MiniFact label="Peso físico" value={formatKg(lot.PESO_FISICO)} /><MiniFact label="Peso livre" value={formatKg(lot.PESO_LIVRE_ESTIMADO)} /><MiniFact label="Produção" value={formatDate(lot.DTAPRODUCAO)} /><MiniFact label="Meses de produção" value={productionAgeMonths(lot.DTAPRODUCAO) === null ? "Sem data" : `${productionAgeMonths(lot.DTAPRODUCAO)} meses`} /></div>
       <div>
         <h3 className="mb-2 text-sm font-black text-[#102F53]">Contratos que possuem este produto</h3>
         <div className="max-h-52 overflow-auto rounded-lg border border-[#D5E0E9]">
@@ -3669,10 +4158,18 @@ function ReviewMetric({ title, rows, tone }: { title: string; rows: Array<{ lot:
 
 type ReviewDecisionFilterValue = "TODOS" | "A_DEFINIR" | "REPROCESSO" | "SEPARADO" | "DISPONIVEL";
 
-function ReviewDecisionFilter({ value, onChange, counts }: {
+function ReviewDecisionFilter({ value, onChange, counts, search, onSearchChange, ageFrom, ageTo, onAgeFromChange, onAgeToChange, syncing, onSync }: {
   value: ReviewDecisionFilterValue;
   onChange: (value: ReviewDecisionFilterValue) => void;
   counts: Record<ReviewDecisionFilterValue, number>;
+  search: string;
+  onSearchChange: (value: string) => void;
+  ageFrom: string;
+  ageTo: string;
+  onAgeFromChange: (value: string) => void;
+  onAgeToChange: (value: string) => void;
+  syncing: boolean;
+  onSync: () => Promise<void>;
 }) {
   const options: Array<{ value: ReviewDecisionFilterValue; label: string; active: string; dot: string }> = [
     { value: "TODOS", label: "Todos", active: "border-[#173D6E] bg-[#173D6E] text-white", dot: "bg-slate-400" },
@@ -3681,7 +4178,7 @@ function ReviewDecisionFilter({ value, onChange, counts }: {
     { value: "SEPARADO", label: "Separado", active: "border-emerald-700 bg-emerald-700 text-white", dot: "bg-emerald-600" },
     { value: "DISPONIVEL", label: "Disponibilizados", active: "border-blue-700 bg-blue-700 text-white", dot: "bg-blue-600" },
   ];
-  return <Card className="border-[#CBD8E3] shadow-sm"><CardContent className="flex flex-col gap-3 p-3 lg:flex-row lg:items-center"><div className="shrink-0"><p className="text-xs font-black uppercase tracking-wider text-[#173D6E]">Filtrar por decisão</p><p className="mt-0.5 text-[10px] font-semibold text-[#667B90]">Clique em uma situação para limitar a lista.</p></div><div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1 lg:justify-end lg:pb-0">{options.map((option) => { const selected = option.value === value; return <button key={option.value} type="button" onClick={() => onChange(option.value)} aria-pressed={selected} className={`flex min-w-[132px] items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors ${selected ? option.active : "border-[#C8D6E2] bg-white text-[#304D68] hover:border-[#8EABC3] hover:bg-[#F5F8FA]"}`}><span className="flex items-center gap-2 text-xs font-black"><span className={`h-2.5 w-2.5 rounded-full ${selected ? "bg-white" : option.dot}`} />{option.label}</span><strong className={`text-lg font-black ${selected ? "text-white" : "text-[#173D6E]"}`}>{counts[option.value]}</strong></button>; })}</div></CardContent></Card>;
+  return <Card className="border-[#CBD8E3] shadow-sm"><CardContent className="space-y-3 p-3"><div className="flex flex-col gap-3 xl:flex-row xl:items-end"><div className="min-w-0 flex-1"><p className="mb-1.5 text-[9px] font-black uppercase tracking-wider text-[#526A80]">Produto, contrato ou cliente</p><div className="relative"><Search className="absolute left-3 top-2.5 h-4 w-4 text-[#8396A9]" /><Input value={search} onChange={(event) => onSearchChange(event.target.value)} className="pl-9" placeholder="Código, produto, contrato ou cliente" /></div></div><div className="grid grid-cols-2 gap-2 sm:w-[310px]"><label><span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-[#526A80]">Meses de produção: de</span><Input type="number" min="0" value={ageFrom} onChange={(event) => onAgeFromChange(event.target.value)} placeholder="Mínimo" /></label><label><span className="mb-1.5 block text-[9px] font-black uppercase tracking-wider text-[#526A80]">Até</span><Input type="number" min="0" value={ageTo} onChange={(event) => onAgeToChange(event.target.value)} placeholder="Máximo" /></label></div><Button type="button" variant="outline" onClick={() => { onSearchChange(""); onAgeFromChange(""); onAgeToChange(""); onChange("TODOS"); }} className="border-[#AFC1D1] text-[#174A78]"><X className="mr-2 h-4 w-4" />Limpar filtros</Button><Button type="button" variant="outline" onClick={() => void onSync()} disabled={syncing} className="border-[#AFC1D1] text-[#174A78]"><RefreshCw className={`mr-2 h-4 w-4 ${syncing ? "animate-spin" : ""}`} />{syncing ? "Atualizando..." : "Atualizar"}</Button></div><div className="flex flex-col gap-3 border-t border-[#E0E8EF] pt-3 lg:flex-row lg:items-center"><div className="shrink-0"><p className="text-xs font-black uppercase tracking-wider text-[#173D6E]">Filtrar por decisão</p><p className="mt-0.5 text-[10px] font-semibold text-[#667B90]">Combine a situação com a idade do estoque.</p></div><div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1 lg:justify-end lg:pb-0">{options.map((option) => { const selected = option.value === value; return <button key={option.value} type="button" onClick={() => onChange(option.value)} aria-pressed={selected} className={`flex min-w-[132px] items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors ${selected ? option.active : "border-[#C8D6E2] bg-white text-[#304D68] hover:border-[#8EABC3] hover:bg-[#F5F8FA]"}`}><span className="flex items-center gap-2 text-xs font-black"><span className={`h-2.5 w-2.5 rounded-full ${selected ? "bg-white" : option.dot}`} />{option.label}</span><strong className={`text-lg font-black ${selected ? "text-white" : "text-[#173D6E]"}`}>{counts[option.value]}</strong></button>; })}</div></div></CardContent></Card>;
 }
 
 function ValidityBadge({ status }: { status?: ContractStockLot["SITUACAO_VALIDADE"] }) {

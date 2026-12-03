@@ -5,6 +5,7 @@ interface ContractsExcelOptions {
   allActiveContracts?: ExportContract[];
   stock: ContractStock[];
   title?: string;
+  download?: boolean;
 }
 
 const workbookMimeType =
@@ -58,6 +59,7 @@ export async function exportContractsPlanningToExcel({
   allActiveContracts = contracts,
   stock,
   title = "PLANILHA DE CONTRATOS EXPORTAÇÃO BEAUVALLET",
+  download = true,
 }: ContractsExcelOptions) {
   if (contracts.length === 0) {
     throw new Error("Não existem contratos para exportar com os filtros atuais.");
@@ -484,13 +486,17 @@ export async function exportContractsPlanningToExcel({
 
   const buffer = await workbook.xlsx.writeBuffer();
   const blob = new Blob([buffer], { type: workbookMimeType });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
   const date = new Date().toISOString().slice(0, 10).split("-").reverse().join("-");
-  link.href = url;
-  link.download = `Planilha de Contratos Exportação - ${date}.xlsx`;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const fileName = `Planilha de Contratos Exportação - ${date}.xlsx`;
+  if (download) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  return { blob, fileName };
 }

@@ -7,6 +7,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import {
   consultarConfiguracaoProjecaoPecas,
+  PROJECAO_PECAS_CLASSES,
+  PROJECAO_PECAS_CLASSE_LABELS,
   salvarConfiguracaoProjecaoPecas,
   type ProjecaoPecasClasse,
   type ProjecaoPecasConfiguracao,
@@ -14,7 +16,7 @@ import {
   type ProjecaoPecasSelecaoConfig,
 } from "@/services/projecao-pecas";
 
-const CLASSES: ProjecaoPecasClasse[] = ["AUSENTE", "ESCASSO", "MEDIANO", "UNIFORME", "EXCESSIVO"];
+const CLASSES: ProjecaoPecasClasse[] = [...PROJECAO_PECAS_CLASSES];
 const vazioPercentuais = () => Object.fromEntries(CLASSES.map((classe) => [classe, 0])) as Record<ProjecaoPecasClasse, number>;
 
 const novaSelecao = (ordem: number): ProjecaoPecasSelecaoConfig => ({
@@ -82,7 +84,7 @@ export default function ProjecaoPecasConfiguracao() {
             <div>
               <p className="text-[10px] font-black uppercase tracking-[0.16em] text-[#607A96]">PCP · Projeção de peças</p>
               <h1 className="mt-1 text-2xl font-black tracking-tight text-[#102F53] sm:text-3xl">Configuração da matriz</h1>
-              <p className="mt-1 text-sm font-medium text-[#667B90]">Distribua cada classificação entre as seleções comerciais. Cada coluna deve fechar exatamente 100%.</p>
+              <p className="mt-1 text-sm font-medium text-[#667B90]">Distribua os nove pontos de acabamento entre as seleções comerciais. Cada coluna deve fechar exatamente 100%.</p>
             </div>
           </div>
           <div className="flex gap-2">
@@ -102,8 +104,8 @@ export default function ProjecaoPecasConfiguracao() {
                 <Button variant="ghost" className="text-red-600 hover:bg-red-50 hover:text-red-700" disabled={configuracao.GRUPOS.length === 1} onClick={() => setConfiguracao({ ...configuracao, GRUPOS: configuracao.GRUPOS.filter((_, posicao) => posicao !== indiceGrupo) })}><Trash2 className="h-4 w-4" /></Button>
               </div>
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[1260px] text-left text-xs">
-                  <thead className="bg-[#EAF1F6] text-[#36546F]"><tr><th className="px-3 py-3">Seleção</th><th className="px-3 py-3">SEQPRODUTOS vinculados</th><th className="px-3 py-3 text-center">Peças/quarteio</th>{CLASSES.map((classe) => <th key={classe} className="px-3 py-3 text-center">{classe}</th>)}<th className="w-12" /></tr></thead>
+                <table className="w-full min-w-[1640px] text-left text-xs">
+                  <thead className="bg-[#EAF1F6] text-[#36546F]"><tr><th className="px-3 py-3">Seleção</th><th className="px-3 py-3">SEQPRODUTOS vinculados</th><th className="px-3 py-3 text-center">Peças/quarteio</th>{CLASSES.map((classe) => <th key={classe} className="min-w-28 px-3 py-3 text-center">{PROJECAO_PECAS_CLASSE_LABELS[classe]}</th>)}<th className="w-12" /></tr></thead>
                   <tbody>{grupo.SELECOES.map((selecao, indiceSelecao) => <tr key={selecao.ID_SELECAO ?? `selecao-${indiceSelecao}`} className="border-t border-[#D9E3EA]">
                     <td className="p-2"><Input className="min-w-[220px] font-bold" value={selecao.NOME} onChange={(event) => alterarSelecao(indiceGrupo, indiceSelecao, { NOME: event.target.value.toUpperCase() })} /></td>
                     <td className="p-2"><Input key={`${selecao.ID_SELECAO ?? indiceSelecao}-${selecao.SEQPRODUTOS.join("-")}`} className="min-w-[240px]" placeholder="Ex.: 1234, 5678" defaultValue={selecao.SEQPRODUTOS.join(", ")} onBlur={(event) => alterarSelecao(indiceGrupo, indiceSelecao, { SEQPRODUTOS: event.target.value.split(/[,;\s]+/).map(Number).filter((item) => Number.isInteger(item) && item > 0) })} /></td>

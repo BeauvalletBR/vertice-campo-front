@@ -9,6 +9,9 @@ import { Input } from "@/components/ui/input";
 import {
   consultarDatasDisponiveisProjecaoPecas,
   gerarProjecaoMateriasPrimas,
+  PROJECAO_PECAS_CLASSES,
+  PROJECAO_PECAS_CLASSE_LABELS,
+  type ProjecaoPecasClasse,
   type ProjecaoPecasDataDisponivel,
   type ProjecaoPecasProjecaoResponse,
 } from "@/services/projecao-pecas";
@@ -286,10 +289,10 @@ function ResultadoProjecao({ projecao }: { projecao: ProjecaoPecasProjecaoRespon
         </div>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[980px] text-left text-xs">
-            <thead className="bg-[#173D6E] text-white"><tr><th className="px-4 py-3">Grupo / seleção</th><th className="px-4 py-3">SEQPRODUTOS</th>{["AUSENTE", "ESCASSO", "MEDIANO", "UNIFORME", "EXCESSIVO"].map((classe) => <th key={classe} className="px-4 py-3 text-center">{classe}</th>)}<th className="px-4 py-3 text-right">Total projetado</th></tr></thead>
+            <thead className="bg-[#173D6E] text-white"><tr><th className="px-4 py-3">Grupo / seleção</th><th className="px-4 py-3">SEQPRODUTOS</th>{PROJECAO_PECAS_CLASSES.map((classe) => <th key={classe} className="whitespace-nowrap px-4 py-3 text-center">{PROJECAO_PECAS_CLASSE_LABELS[classe]}</th>)}<th className="px-4 py-3 text-right">Total projetado</th></tr></thead>
             <tbody>{projecao.PROJECOES_PRODUTOS.flatMap((grupo) => [
-              <tr key={`grupo-${grupo.ID_GRUPO}`} className="border-t border-[#C7D7E3] bg-[#EAF1F6]"><td className="px-4 py-3 font-black text-[#173D6E]">{grupo.GRUPO}<span className="ml-2 text-[10px] text-[#607A96]">{grupo.QUANTIDADE_BASE} {grupo.QUARTEIO.toLowerCase()}(s)</span></td><td className="px-4 py-3 text-[#607A96]">Base da família</td>{["AUSENTE", "ESCASSO", "MEDIANO", "UNIFORME", "EXCESSIVO"].map((classe) => <td key={classe} className="px-4 py-3 text-center font-black text-[#36546F]">{numero.format(grupo.CLASSIFICACOES_BASE[classe as keyof typeof grupo.CLASSIFICACOES_BASE] || 0)}</td>)}<td className="px-4 py-3 text-right font-black text-[#173D6E]">{numero.format(grupo.QUANTIDADE_BASE)}</td></tr>,
-              ...grupo.SELECOES.map((selecao) => <tr key={`selecao-${selecao.ID_SELECAO}`} className="border-t border-[#DFE7ED] hover:bg-[#F6F9FB]"><td className="px-4 py-3 font-bold text-[#173D6E]">{selecao.NOME}</td><td className="px-4 py-3 text-[#607A96]">{selecao.SEQPRODUTOS.length ? selecao.SEQPRODUTOS.join(", ") : "Não vinculado"}</td>{["AUSENTE", "ESCASSO", "MEDIANO", "UNIFORME", "EXCESSIVO"].map((classe) => <td key={classe} className="px-4 py-3 text-center font-bold text-[#526A80]">{numero.format(selecao.POR_CLASSIFICACAO[classe as keyof typeof selecao.POR_CLASSIFICACAO] || 0)}</td>)}<td className="px-4 py-3 text-right text-base font-black text-[#08734F]">{numero.format(selecao.QUANTIDADE_PROJETADA)}</td></tr>),
+              <tr key={`grupo-${grupo.ID_GRUPO}`} className="border-t border-[#C7D7E3] bg-[#EAF1F6]"><td className="px-4 py-3 font-black text-[#173D6E]">{grupo.GRUPO}<span className="ml-2 text-[10px] text-[#607A96]">{grupo.QUANTIDADE_BASE} {grupo.QUARTEIO.toLowerCase()}(s)</span></td><td className="px-4 py-3 text-[#607A96]">Base da família</td>{PROJECAO_PECAS_CLASSES.map((classe) => <td key={classe} className="px-4 py-3 text-center font-black text-[#36546F]">{numero.format(grupo.CLASSIFICACOES_BASE[classe] || 0)}</td>)}<td className="px-4 py-3 text-right font-black text-[#173D6E]">{numero.format(grupo.QUANTIDADE_BASE)}</td></tr>,
+              ...grupo.SELECOES.map((selecao) => <tr key={`selecao-${selecao.ID_SELECAO}`} className="border-t border-[#DFE7ED] hover:bg-[#F6F9FB]"><td className="px-4 py-3 font-bold text-[#173D6E]">{selecao.NOME}</td><td className="px-4 py-3 text-[#607A96]">{selecao.SEQPRODUTOS.length ? selecao.SEQPRODUTOS.join(", ") : "Não vinculado"}</td>{PROJECAO_PECAS_CLASSES.map((classe) => <td key={classe} className="px-4 py-3 text-center font-bold text-[#526A80]">{numero.format(selecao.POR_CLASSIFICACAO[classe] || 0)}</td>)}<td className="px-4 py-3 text-right text-base font-black text-[#08734F]">{numero.format(selecao.QUANTIDADE_PROJETADA)}</td></tr>),
             ])}</tbody>
           </table>
         </div>
@@ -309,7 +312,7 @@ function ResultadoProjecao({ projecao }: { projecao: ProjecaoPecasProjecaoRespon
         <Card className="border-[#CBD8E3] bg-white shadow-sm">
           <div className="border-b border-[#D5E0E9] px-5 py-4"><h2 className="flex items-center gap-2 font-black text-[#173D6E]"><BarChart3 className="h-5 w-5" />Classificação projetada</h2><p className="text-xs text-[#6B7F92]">{numero.format(projecao.TOTAL_ANIMAIS_CLASSIFICADOS)} de {numero.format(sequenciasConsultadas.length)} sequências encontradas na API Beef Quality para a data.</p></div>
           <CardContent className="space-y-4 p-5">
-            {projecao.CLASSIFICACOES.map((classe) => <div key={classe.CLASSE}><div className="mb-1.5 flex items-end justify-between gap-3"><div><p className="font-black text-[#173D6E]">{classe.CLASSE}</p><p className="text-[11px] text-[#6B7F92]">{classe.QUANTIDADE_HISTORICA} animais na base</p></div><div className="text-right"><p className="text-lg font-black text-[#0F766E]">{numero.format(classe.PERCENTUAL_MEDIO)}%</p><p className="text-[11px] font-bold text-[#526A80]">proj. {numero.format(classe.QUANTIDADE_PROJETADA)} cortes</p></div></div><div className="h-2.5 overflow-hidden rounded-full bg-[#E5EDF3]"><div className="h-full rounded-full bg-[#1D6A8D]" style={{ width: `${Math.min(100, classe.PERCENTUAL_MEDIO)}%` }} /></div></div>)}
+            {projecao.CLASSIFICACOES.map((classe) => <div key={classe.CLASSE}><div className="mb-1.5 flex items-end justify-between gap-3"><div><p className="font-black text-[#173D6E]">{PROJECAO_PECAS_CLASSE_LABELS[classe.CLASSE as ProjecaoPecasClasse] || classe.CLASSE}</p><p className="text-[11px] text-[#6B7F92]">{classe.QUANTIDADE_HISTORICA} animais na base</p></div><div className="text-right"><p className="text-lg font-black text-[#0F766E]">{numero.format(classe.PERCENTUAL_MEDIO)}%</p><p className="text-[11px] font-bold text-[#526A80]">proj. {numero.format(classe.QUANTIDADE_PROJETADA)} cortes</p></div></div><div className="h-2.5 overflow-hidden rounded-full bg-[#E5EDF3]"><div className="h-full rounded-full bg-[#1D6A8D]" style={{ width: `${Math.min(100, classe.PERCENTUAL_MEDIO)}%` }} /></div></div>)}
           </CardContent>
         </Card>
       </div>

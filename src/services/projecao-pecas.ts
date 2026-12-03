@@ -81,7 +81,21 @@ export interface ProjecaoPecasClassificacao {
   QUANTIDADE_PROJETADA: number;
 }
 
-export type ProjecaoPecasClasse = "AUSENTE" | "ESCASSO" | "MEDIANO" | "UNIFORME" | "EXCESSIVO";
+export const PROJECAO_PECAS_CLASSES = ["1", "2-", "2", "2+", "3-", "3", "3+", "4", "5"] as const;
+
+export type ProjecaoPecasClasse = typeof PROJECAO_PECAS_CLASSES[number];
+
+export const PROJECAO_PECAS_CLASSE_LABELS: Record<ProjecaoPecasClasse, string> = {
+  "1": "1 · Ausente",
+  "2-": "2- · Escasso-",
+  "2": "2 · Escasso",
+  "2+": "2+ · Escasso+",
+  "3-": "3- · Mediano-",
+  "3": "3 · Mediano",
+  "3+": "3+ · Mediano+",
+  "4": "4 · Uniforme",
+  "5": "5 · Excessivo",
+};
 
 export interface ProjecaoPecasSelecaoConfig {
   ID_SELECAO?: number;
@@ -182,6 +196,7 @@ export interface ProjecaoPecasRealizadoItem {
   QUARTEIO: string;
   DATA_CLASSIFICACAO?: string | null;
   CLASSE?: string | null;
+  PONTO_CLASSIFICACAO?: ProjecaoPecasClasse | null;
   DADOS_CLASSIFICACAO?: ProjecaoPecasAnimal | null;
 }
 

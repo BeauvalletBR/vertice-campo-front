@@ -249,6 +249,7 @@ export interface EscalaLinha {
   QTD_BASE_BOI?: number | null;
 
   AGROTOOLS_ERP?: string | null;
+  UK?: number | string | boolean | null;
   QTD_AGROTOOLS_VACA?: number | null;
   QTD_AGROTOOLS_BOI?: number | null;
 
@@ -314,6 +315,7 @@ export interface CriarVinculoPedidoPayload {
   origem_china_boi?: "HISTORICO" | "MANUAL" | "LEGADO";
   percentual_china_boi?: number | null;
   qtd_base_boi?: number | null;
+  uk?: boolean;
 }
 
 export interface EscalaReproducaoCompartilharPayload {
@@ -376,6 +378,7 @@ export interface EditarVinculoPedidoPayload {
   qtd_base_boi?: number | null;
   qtd_agrotools_vaca?: number | null;
   qtd_agrotools_boi?: number | null;
+  uk?: boolean;
 
   status_agrotools_analise?: AgrotoolsAnaliseStatus;
   id_analise_agrotools?: string | null;
@@ -417,6 +420,7 @@ export interface RegistroManualPayload {
   qtd_china_boi: number;
   qtd_agrotools_vaca: number;
   qtd_agrotools_boi: number;
+  uk?: boolean;
 
   status_agrotools_analise?: AgrotoolsAnaliseStatus;
   id_analise_agrotools?: string | null;
