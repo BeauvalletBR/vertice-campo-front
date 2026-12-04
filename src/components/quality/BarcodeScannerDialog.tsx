@@ -71,6 +71,18 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
   }, [open]);
 
   useEffect(() => {
+    if (!open || status !== "STARTING") return;
+    const watchdog = window.setTimeout(() => {
+      controlsRef.current?.stop();
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      setCameraError("A câmera não respondeu. No iPhone, permita a câmera nos Ajustes do Site do Safari e toque em Tentar novamente.");
+      setStatus("ERROR");
+    }, 12000);
+    return () => window.clearTimeout(watchdog);
+  }, [open, startAttempt, status]);
+
+  useEffect(() => {
     if (!open || !videoRef.current) return;
     const reader = new BrowserMultiFormatReader();
     let cancelled = false;
@@ -178,7 +190,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
           <div className="flex items-start justify-between gap-3 pr-8">
             <div>
               <DialogTitle className="flex items-center gap-2 text-lg font-black text-[#173D6E] sm:text-xl"><Camera className="h-5 w-5" /> Leitura contínua de caixas</DialogTitle>
-              <DialogDescription className="mt-1 text-xs leading-5 text-[#60758A] sm:text-sm">Leia uma etiqueta após a outra. Nada será salvo até você concluir.</DialogDescription>
+              <DialogDescription className="mt-1 text-xs leading-5 text-[#60758A] sm:text-sm">Leia uma etiqueta após a outra. Nada será salvo até você concluir. <span className="whitespace-nowrap font-black text-[#1B58A0]">Leitor v2</span></DialogDescription>
             </div>
             <div className="shrink-0 rounded-xl bg-[#173D6E] px-3 py-2 text-center text-white"><strong className="block text-xl font-black leading-none">{codes.length}</strong><span className="text-[9px] font-bold uppercase tracking-wider">coletadas</span></div>
           </div>
