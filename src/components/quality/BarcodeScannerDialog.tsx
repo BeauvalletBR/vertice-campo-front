@@ -108,6 +108,7 @@ export function BarcodeScannerDialog({ open, initialStream, saving = false, onOp
       if (name === "NotFoundError" || name === "OverconstrainedError") return "Nenhuma câmera compatível foi encontrada. Tente selecionar outra câmera.";
       if (name === "NotReadableError" || name === "AbortError") return "A câmera está sendo usada por outro aplicativo ou não pôde ser iniciada.";
       if (error instanceof Error && error.message === "camera-timeout") return "O celular não entregou a imagem da câmera. Confira a permissão do site e toque em Tentar novamente.";
+      if (error instanceof Error && error.message === "video-frame-timeout") return "A câmera foi autorizada, mas o Safari não exibiu a imagem. Feche outras aplicações que usam a câmera e tente novamente.";
       return "Não foi possível iniciar a câmera. Confira a permissão do navegador e tente novamente.";
     };
     const startCamera = async () => {
@@ -132,11 +133,46 @@ export function BarcodeScannerDialog({ open, initialStream, saving = false, onOp
       const video = videoRef.current;
       if (!video) throw new Error("camera-unavailable");
       video.srcObject = stream;
-      await video.play();
+      video.muted = true;
+      video.playsInline = true;
+      video.autoplay = true;
+      const firstFrame = new Promise<void>((resolve, reject) => {
+        if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0) {
+          resolve();
+          return;
+        }
+        const cleanup = () => {
+          window.clearTimeout(timeoutId);
+          video.removeEventListener("loadeddata", ready);
+          video.removeEventListener("canplay", ready);
+          video.removeEventListener("playing", ready);
+        };
+        const ready = () => {
+          cleanup();
+          resolve();
+        };
+        const timeoutId = window.setTimeout(() => {
+          cleanup();
+          reject(new Error("video-frame-timeout"));
+        }, 8000);
+        video.addEventListener("loadeddata", ready, { once: true });
+        video.addEventListener("canplay", ready, { once: true });
+        video.addEventListener("playing", ready, { once: true });
+      });
+      void video.play().catch(() => undefined);
+      await firstFrame;
       if (cancelled) return;
       setStatus("SEARCHING");
-      const controls = await reader.decodeFromStream(stream, video, onResult);
-      if (cancelled) return controls.stop();
+      const controls = reader.scan(video, onResult, (scanError) => {
+        if (!cancelled && scanError) {
+          setCameraError("A imagem da câmera abriu, mas o leitor não conseguiu processar os quadros. Toque em Tentar novamente.");
+          setStatus("ERROR");
+        }
+      });
+      if (cancelled) {
+        controls.stop();
+        return;
+      }
       controlsRef.current = controls;
       const available = await BrowserMultiFormatReader.listVideoInputDevices().catch(() => []);
       if (!cancelled) setDevices(available);
@@ -194,7 +230,7 @@ export function BarcodeScannerDialog({ open, initialStream, saving = false, onOp
           <div className="flex items-start justify-between gap-3 pr-8">
             <div>
               <DialogTitle className="flex items-center gap-2 text-lg font-black text-[#173D6E] sm:text-xl"><Camera className="h-5 w-5" /> Leitura contínua de caixas</DialogTitle>
-              <DialogDescription className="mt-1 text-xs leading-5 text-[#60758A] sm:text-sm">Leia uma etiqueta após a outra. Nada será salvo até você concluir. <span className="whitespace-nowrap font-black text-[#1B58A0]">Leitor v2</span></DialogDescription>
+              <DialogDescription className="mt-1 text-xs leading-5 text-[#60758A] sm:text-sm">Leia uma etiqueta após a outra. Nada será salvo até você concluir. <span className="whitespace-nowrap font-black text-[#1B58A0]">Leitor v3</span></DialogDescription>
             </div>
             <div className="shrink-0 rounded-xl bg-[#173D6E] px-3 py-2 text-center text-white"><strong className="block text-xl font-black leading-none">{codes.length}</strong><span className="text-[9px] font-bold uppercase tracking-wider">coletadas</span></div>
           </div>
