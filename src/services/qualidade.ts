@@ -99,6 +99,18 @@ export const qualidadeApi = {
       }),
     }),
 
+  bloquearCaixas: (payload: { codigosBarra: string[]; motivo: string }) =>
+    request<QualidadeRespostaOperacao & { codigos_barra: string[] }>(
+      "/qualidade/bloqueio-producao/bloquear-caixas",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          codigos_barra: payload.codigosBarra,
+          motivo: payload.motivo,
+        }),
+      },
+    ),
+
   listarBloqueios: () =>
     request<{ success: boolean; lotes: QualidadeLoteBloqueado[] }>(
       "/qualidade/desbloqueio-producao/lotes",
