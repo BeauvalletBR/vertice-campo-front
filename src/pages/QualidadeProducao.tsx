@@ -125,6 +125,8 @@ export function BloqueioProducao() {
   const [mode, setMode] = useState<"JANELA" | "MANUAL">("JANELA");
   const [barcode, setBarcode] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerStream, setScannerStream] = useState<MediaStream | null>(null);
+  const [cameraOpening, setCameraOpening] = useState(false);
 
   const dataBase = `${date}T${time}:00`;
   const resetResult = () => setResult(null);
@@ -183,12 +185,48 @@ export function BloqueioProducao() {
     else void performBlock(false);
   };
 
-  const openScanner = () => {
+  const openScanner = async () => {
     if (!reason.trim()) {
       toast.error("Informe o motivo antes de iniciar a leitura das caixas.");
       return;
     }
-    setScannerOpen(true);
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      toast.error("Este navegador não permite abrir a câmera neste endereço.");
+      return;
+    }
+    setCameraOpening(true);
+    let timedOut = false;
+    try {
+      const request = navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: "environment" } },
+      }).then((stream) => {
+        if (timedOut) {
+          stream.getTracks().forEach((track) => track.stop());
+          throw new Error("camera-timeout");
+        }
+        return stream;
+      });
+      const timeout = new Promise<never>((_, reject) => window.setTimeout(() => {
+        timedOut = true;
+        reject(new Error("camera-timeout"));
+      }, 12000));
+      const stream = await Promise.race([request, timeout]);
+      setScannerStream(stream);
+      setScannerOpen(true);
+    } catch (error) {
+      const name = error instanceof DOMException ? error.name : "";
+      if (name === "NotAllowedError" || name === "SecurityError") toast.error("Permissão da câmera negada. No Safari, abra Ajustes do Site e permita a Câmera.");
+      else if (name === "NotFoundError") toast.error("Nenhuma câmera foi encontrada neste aparelho.");
+      else toast.error("A câmera não respondeu. Confira a permissão do Safari e tente novamente.");
+    } finally {
+      setCameraOpening(false);
+    }
+  };
+
+  const changeScannerOpen = (open: boolean) => {
+    setScannerOpen(open);
+    if (!open) setScannerStream(null);
   };
 
   const blockScannedBoxes = async (codes: string[]) => {
@@ -313,7 +351,7 @@ export function BloqueioProducao() {
                 <Label htmlFor="manual-barcode" className="text-[10px] font-black uppercase tracking-wider text-[#52708E] sm:text-[11px]">Código de barras da caixa</Label>
                 <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
                   <Input id="manual-barcode" value={barcode} onChange={(event) => setBarcode(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void blockSingleBox(); }} inputMode="text" autoComplete="off" placeholder="Digite ou use a câmera" className="h-12 rounded-xl border-[#9FB7CE] text-base font-black tracking-wide text-[#173D6E]" />
-                  <Button type="button" variant="outline" onClick={openScanner} className="h-12 rounded-xl border-[#1B58A0] px-5 font-black text-[#1B58A0] hover:bg-[#EDF4FA]"><Camera className="mr-2 h-5 w-5" /> Abrir leitura contínua</Button>
+                  <Button type="button" variant="outline" disabled={cameraOpening} onClick={() => void openScanner()} className="h-12 rounded-xl border-[#1B58A0] px-5 font-black text-[#1B58A0] hover:bg-[#EDF4FA]">{cameraOpening ? <Loader2 className="mr-2 h-5 w-5 animate-spin" /> : <Camera className="mr-2 h-5 w-5" />} {cameraOpening ? "Solicitando câmera…" : "Abrir leitura contínua"}</Button>
                 </div>
               </div>
               <div className="rounded-xl border border-[#B9D2E9] bg-[#EAF4FC] px-3 py-3 text-xs font-semibold leading-5 text-[#31597D]">
@@ -338,7 +376,7 @@ export function BloqueioProducao() {
         </Button>
       </div>
 
-      <BarcodeScannerDialog open={scannerOpen} saving={saving} onOpenChange={setScannerOpen} onComplete={blockScannedBoxes} />
+      <BarcodeScannerDialog open={scannerOpen} initialStream={scannerStream} saving={saving} onOpenChange={changeScannerOpen} onComplete={blockScannedBoxes} />
 
       <Dialog open={confirmOpen} onOpenChange={(open) => !saving && setConfirmOpen(open)}><DialogContent className="w-[calc(100%-1.5rem)] max-w-lg rounded-2xl border-0 p-0"><div className="border-b border-[#E1E8EF] px-5 py-5 sm:px-6"><DialogHeader><DialogTitle className="flex items-center gap-3 text-lg font-black text-[#173D6E] sm:text-xl"><AlertTriangle className="h-6 w-6 shrink-0 text-[#C52233]" /> Bloquear novamente?</DialogTitle><DialogDescription className="pt-2 text-sm leading-6 text-[#526A82]"><strong>{result?.desbloqueadas_antes || 0} caixas</strong> já foram bloqueadas e depois desbloqueadas. Deseja incluí-las novamente neste bloqueio?</DialogDescription></DialogHeader></div><DialogFooter className="grid gap-2 px-5 pb-5 sm:flex sm:px-6 sm:pb-6 sm:justify-end"><Button variant="outline" disabled={saving || !result?.novas} onClick={() => void performBlock(false)} className="h-11 font-bold">Não, só as novas</Button><Button disabled={saving} onClick={() => void performBlock(true)} className="h-11 bg-[#C52233] font-black hover:bg-[#A91C2B]">{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Sim, bloquear novamente</Button></DialogFooter></DialogContent></Dialog>
       <Dialog open={alreadyBlockedOpen} onOpenChange={setAlreadyBlockedOpen}><DialogContent className="w-[calc(100%-1.5rem)] max-w-md rounded-2xl"><DialogHeader><DialogTitle className="flex items-center gap-2 text-lg font-black text-[#C52233]"><ShieldAlert className="h-5 w-5 shrink-0" /> Caixas já bloqueadas</DialogTitle><DialogDescription className="pt-2 leading-6 text-[#526A82]"><strong>{result?.ja_bloqueadas || 0} caixas</strong> já estão bloqueadas. O bloqueio mais recente encontrado é de <strong>{formatDateTime(result?.ultimo_bloqueio)}</strong>. Elas permanecem bloqueadas sem gerar duplicidade.</DialogDescription></DialogHeader><DialogFooter><Button onClick={() => setAlreadyBlockedOpen(false)} className="h-11 w-full bg-[#173D6E] font-bold hover:bg-[#214F83] sm:w-auto">OK</Button></DialogFooter></DialogContent></Dialog>

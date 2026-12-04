@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 
 interface BarcodeScannerDialogProps {
   open: boolean;
+  initialStream?: MediaStream | null;
   saving?: boolean;
   onOpenChange: (open: boolean) => void;
   onComplete: (values: string[]) => Promise<boolean>;
@@ -23,7 +24,7 @@ const statusText: Record<ScannerStatus, string> = {
   ERROR: "Não foi possível abrir a câmera. Confira a permissão e escolha outra câmera.",
 };
 
-export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onComplete }: BarcodeScannerDialogProps) {
+export function BarcodeScannerDialog({ open, initialStream, saving = false, onOpenChange, onComplete }: BarcodeScannerDialogProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controlsRef = useRef<IScannerControls | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -111,7 +112,10 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
     };
     const startCamera = async () => {
       if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error("camera-unavailable");
-      const cameraRequest = navigator.mediaDevices.getUserMedia(constraints).then((stream) => {
+      const liveInitialStream = !deviceId && initialStream?.getVideoTracks().some((track) => track.readyState === "live")
+        ? initialStream
+        : null;
+      const cameraRequest = (liveInitialStream ? Promise.resolve(liveInitialStream) : navigator.mediaDevices.getUserMedia(constraints)).then((stream) => {
         if (cancelled || timedOut) {
           stream.getTracks().forEach((track) => track.stop());
           throw new Error("camera-timeout");
@@ -155,7 +159,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       streamRef.current = null;
       if (videoRef.current) videoRef.current.srcObject = null;
     };
-  }, [deviceId, open, registerCode, startAttempt]);
+  }, [deviceId, initialStream, open, registerCode, startAttempt]);
 
   useEffect(() => () => { if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current); }, []);
 
