@@ -31,13 +31,13 @@ export function BarcodeScannerDialog({ open, initialStream, saving = false, onOp
   const collectedRef = useRef<Set<string>>(new Set());
   const lastReadRef = useRef(Date.now());
   const statusTimerRef = useRef<number | null>(null);
+  const retryCameraRef = useRef<() => void>(() => undefined);
   const [codes, setCodes] = useState<string[]>([]);
   const [devices, setDevices] = useState<MediaDeviceInfo[]>([]);
   const [deviceId, setDeviceId] = useState("");
   const [status, setStatus] = useState<ScannerStatus>("STARTING");
   const [lastCode, setLastCode] = useState("");
   const [cameraError, setCameraError] = useState("");
-  const [startAttempt, setStartAttempt] = useState(0);
 
   const scheduleSearching = useCallback(() => {
     if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current);
@@ -81,7 +81,7 @@ export function BarcodeScannerDialog({ open, initialStream, saving = false, onOp
       setStatus("ERROR");
     }, 12000);
     return () => window.clearTimeout(watchdog);
-  }, [open, startAttempt, status]);
+  }, [open, status]);
 
   useEffect(() => {
     if (!open || !videoRef.current) return;
@@ -143,6 +143,8 @@ export function BarcodeScannerDialog({ open, initialStream, saving = false, onOp
         }
         const cleanup = () => {
           window.clearTimeout(timeoutId);
+          window.clearInterval(framePoll);
+          video.removeEventListener("loadedmetadata", ready);
           video.removeEventListener("loadeddata", ready);
           video.removeEventListener("canplay", ready);
           video.removeEventListener("playing", ready);
@@ -155,6 +157,10 @@ export function BarcodeScannerDialog({ open, initialStream, saving = false, onOp
           cleanup();
           reject(new Error("video-frame-timeout"));
         }, 8000);
+        const framePoll = window.setInterval(() => {
+          if (video.videoWidth > 0 && video.videoHeight > 0) ready();
+        }, 150);
+        video.addEventListener("loadedmetadata", ready, { once: true });
         video.addEventListener("loadeddata", ready, { once: true });
         video.addEventListener("canplay", ready, { once: true });
         video.addEventListener("playing", ready, { once: true });
@@ -177,12 +183,19 @@ export function BarcodeScannerDialog({ open, initialStream, saving = false, onOp
       const available = await BrowserMultiFormatReader.listVideoInputDevices().catch(() => []);
       if (!cancelled) setDevices(available);
     };
-    void startCamera().catch((error) => {
-      if (!cancelled) {
-        setCameraError(explainCameraError(error));
-        setStatus("ERROR");
-      }
-    });
+    const runStartCamera = () => {
+      timedOut = false;
+      setCameraError("");
+      setStatus("STARTING");
+      void startCamera().catch((error) => {
+        if (!cancelled) {
+          setCameraError(explainCameraError(error));
+          setStatus("ERROR");
+        }
+      });
+    };
+    retryCameraRef.current = runStartCamera;
+    runStartCamera();
     const waitingTimer = window.setInterval(() => {
       if (Date.now() - lastReadRef.current > 4500) setStatus((current) => current === "SEARCHING" ? "WAITING" : current);
     }, 1000);
@@ -195,7 +208,7 @@ export function BarcodeScannerDialog({ open, initialStream, saving = false, onOp
       streamRef.current = null;
       if (videoRef.current) videoRef.current.srcObject = null;
     };
-  }, [deviceId, initialStream, open, registerCode, startAttempt]);
+  }, [deviceId, initialStream, open, registerCode]);
 
   useEffect(() => () => { if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current); }, []);
 
@@ -230,7 +243,7 @@ export function BarcodeScannerDialog({ open, initialStream, saving = false, onOp
           <div className="flex items-start justify-between gap-3 pr-8">
             <div>
               <DialogTitle className="flex items-center gap-2 text-lg font-black text-[#173D6E] sm:text-xl"><Camera className="h-5 w-5" /> Leitura contínua de caixas</DialogTitle>
-              <DialogDescription className="mt-1 text-xs leading-5 text-[#60758A] sm:text-sm">Leia uma etiqueta após a outra. Nada será salvo até você concluir. <span className="whitespace-nowrap font-black text-[#1B58A0]">Leitor v3</span></DialogDescription>
+              <DialogDescription className="mt-1 text-xs leading-5 text-[#60758A] sm:text-sm">Leia uma etiqueta após a outra. Nada será salvo até você concluir. <span className="whitespace-nowrap font-black text-[#1B58A0]">Leitor v4</span></DialogDescription>
             </div>
             <div className="shrink-0 rounded-xl bg-[#173D6E] px-3 py-2 text-center text-white"><strong className="block text-xl font-black leading-none">{codes.length}</strong><span className="text-[9px] font-bold uppercase tracking-wider">coletadas</span></div>
           </div>
@@ -242,7 +255,7 @@ export function BarcodeScannerDialog({ open, initialStream, saving = false, onOp
             <div className="relative min-h-0 flex-1 overflow-hidden">
               <video ref={videoRef} muted playsInline autoPlay className="h-full w-full object-cover" />
               {status !== "ERROR" && <div className="pointer-events-none absolute inset-0 flex items-center justify-center"><div className="relative h-28 w-[82%] max-w-2xl rounded-2xl border-2 border-white/90 shadow-[0_0_0_999px_rgba(3,18,34,0.36)] sm:h-40"><ScanLine className="absolute -left-8 top-1/2 h-6 w-6 -translate-y-1/2 text-white" /><div className="absolute left-3 right-3 top-1/2 h-0.5 -translate-y-1/2 animate-pulse bg-[#E30613] shadow-[0_0_10px_#E30613]" /></div></div>}
-              {status === "ERROR" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-8 text-center text-sm font-bold leading-6 text-white"><XCircle className="h-10 w-10 text-[#F28D98]" /><p>{cameraError || statusText.ERROR}</p><Button type="button" onClick={() => setStartAttempt((current) => current + 1)} className="h-11 bg-white font-black text-[#173D6E] hover:bg-[#EAF3FB]"><RefreshCw className="mr-2 h-4 w-4" /> Tentar novamente</Button></div>}
+              {status === "ERROR" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-8 text-center text-sm font-bold leading-6 text-white"><XCircle className="h-10 w-10 text-[#F28D98]" /><p>{cameraError || statusText.ERROR}</p><Button type="button" onClick={() => retryCameraRef.current()} className="h-11 bg-white font-black text-[#173D6E] hover:bg-[#EAF3FB]"><RefreshCw className="mr-2 h-4 w-4" /> Tentar novamente</Button></div>}
             </div>
             <div className={`m-3 flex shrink-0 items-center gap-3 rounded-xl border px-3 py-2.5 text-xs font-bold sm:text-sm ${statusColor}`}>
               {status === "STARTING" ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : status === "READ" ? <CheckCircle2 className="h-5 w-5 shrink-0" /> : status === "ERROR" ? <XCircle className="h-5 w-5 shrink-0" /> : <ScanLine className="h-5 w-5 shrink-0" />}
