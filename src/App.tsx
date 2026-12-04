@@ -57,6 +57,10 @@ import ProjecaoPecasConfiguracao from "./pages/ProjecaoPecasConfiguracao";
 import PedidosMi from "./pages/PedidosMi";
 import UserManagement from "./pages/UserManagement";
 import RendimentoModule from "./modules/rendimento/RendimentoModule";
+import {
+  BloqueioProducao,
+  DesbloqueioProducao,
+} from "./pages/QualidadeProducao";
 
 const queryClient = new QueryClient();
 
@@ -216,6 +220,21 @@ function ProtectedLayout() {
 
               <Route element={<ProtectedRoute {...APP_ROUTE_ACCESS.rendimento} />}>
                 <Route path="/rendimento/*" element={<RendimentoModule />} />
+              </Route>
+
+              <Route element={<ProtectedRoute {...APP_ROUTE_ACCESS.qualidade} />}>
+                <Route
+                  path="/qualidade"
+                  element={<Navigate to="/qualidade/bloqueio-producao" replace />}
+                />
+                <Route
+                  path="/qualidade/bloqueio-producao"
+                  element={<BloqueioProducao />}
+                />
+                <Route
+                  path="/qualidade/desbloqueio-producao"
+                  element={<DesbloqueioProducao />}
+                />
               </Route>
 
               <Route

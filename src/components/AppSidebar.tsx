@@ -11,6 +11,7 @@ import {
   Folder,
   LayoutDashboard,
   ListTodo,
+  LockKeyhole,
   LogOut,
   MapPin,
   MapPinned,
@@ -21,6 +22,7 @@ import {
   ScanSearch,
   Settings2,
   ShieldCheck,
+  ShieldAlert,
   TrendingUp,
   Trash2,
   UserCog,
@@ -99,6 +101,7 @@ export function AppSidebar() {
   const isProjecaoPecasActive = location.pathname.startsWith("/projecao-pecas");
   const isPedidosMiActive = location.pathname.startsWith("/pedidos-mi");
   const isRendimentoActive = location.pathname.startsWith("/rendimento");
+  const isQualidadeActive = location.pathname.startsWith("/qualidade");
   const activeGroupId = isUsuariosActive
     ? "gerenciamento"
     : isEscalaActive
@@ -113,6 +116,8 @@ export function AppSidebar() {
           ? "projecao-pecas"
         : isRendimentoActive
           ? "rendimento"
+        : isQualidadeActive
+          ? "qualidade"
           : "campo";
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
@@ -124,6 +129,7 @@ export function AppSidebar() {
     "projecao-pecas": activeGroupId === "projecao-pecas",
     "pedidos-mi": activeGroupId === "pedidos-mi",
     rendimento: activeGroupId === "rendimento",
+    qualidade: activeGroupId === "qualidade",
   });
 
   const [openSubmenus, setOpenSubmenus] = useState<Record<string, boolean>>({
@@ -368,6 +374,27 @@ export function AppSidebar() {
               access: APP_ROUTE_ACCESS.contratos,
             },
           ],
+        },
+      ],
+    },
+    {
+      id: "qualidade",
+      title: "Qualidade",
+      icon: ShieldAlert,
+      items: [
+        {
+          id: "qualidade-bloqueio-producao",
+          title: "Bloqueio Produção",
+          url: "/qualidade/bloqueio-producao",
+          icon: LockKeyhole,
+          access: APP_ROUTE_ACCESS.qualidade,
+        },
+        {
+          id: "qualidade-desbloqueio-producao",
+          title: "Desbloqueio Produção",
+          url: "/qualidade/desbloqueio-producao",
+          icon: CheckCircle2,
+          access: APP_ROUTE_ACCESS.qualidade,
         },
       ],
     },

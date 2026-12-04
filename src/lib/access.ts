@@ -60,6 +60,11 @@ export const APP_ROUTE_ACCESS = {
     allowedSystems: ["VERTICECONTR"],
     allowedModules: ["RENDIMENTO"],
   },
+  qualidade: {
+    allowedSystems: ["VERTICEQUALI"],
+    allowedModules: ["BLOQUEIO_PROD"],
+    requireAllowedModule: true,
+  },
 } satisfies Record<string, AccessRule>;
 
 const DESKTOP_DEFAULT_ROUTE_ORDER = [
@@ -74,6 +79,7 @@ const DESKTOP_DEFAULT_ROUTE_ORDER = [
   "/projecao-pecas",
   "/pedidos-mi",
   "/rendimento/testes",
+  "/qualidade/bloqueio-producao",
 ] as const;
 
 const MOBILE_DEFAULT_ROUTE_ORDER = [
@@ -88,6 +94,7 @@ const MOBILE_DEFAULT_ROUTE_ORDER = [
   "/projecao-pecas",
   "/pedidos-mi",
   "/rendimento/testes",
+  "/qualidade/bloqueio-producao",
 ] as const;
 
 const ACCESS_BY_PATH: Record<string, AccessRule> = {
@@ -106,6 +113,8 @@ const ACCESS_BY_PATH: Record<string, AccessRule> = {
   "/projecao-pecas/configuracao": APP_ROUTE_ACCESS.projecaoPecas,
   "/pedidos-mi": APP_ROUTE_ACCESS.pedidosMi,
   "/rendimento/testes": APP_ROUTE_ACCESS.rendimento,
+  "/qualidade/bloqueio-producao": APP_ROUTE_ACCESS.qualidade,
+  "/qualidade/desbloqueio-producao": APP_ROUTE_ACCESS.qualidade,
 };
 
 const getUserSystems = (user: User): string[] => {

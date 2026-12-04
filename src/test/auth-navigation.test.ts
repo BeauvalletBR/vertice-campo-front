@@ -90,6 +90,19 @@ const planejamentoSemanalUser: User = {
   nivel: 1,
 };
 
+const qualidadeUser: User = {
+  id: 8,
+  name: "Qualidade",
+  login: "qualidade",
+  role: "COMPRADOR",
+  modulos: [],
+  sistemas: ["VERTICEQUALI"],
+  modulosPorSistema: {
+    VERTICEQUALI: ["BLOQUEIO_PROD"],
+  },
+  nivel: 1,
+};
+
 describe("navegação após o login", () => {
   it("prioriza a rota originalmente solicitada e preserva seus parâmetros", () => {
     expect(
@@ -200,5 +213,21 @@ describe("navegação após o login", () => {
         "/pedidos-mi",
       ),
     ).toBe(false);
+  });
+
+  it("libera Qualidade somente pelo VERTICEQUALI/BLOQUEIO_PROD", () => {
+    expect(canAccessAuthenticatedRoute(qualidadeUser, "/qualidade/bloqueio-producao")).toBe(true);
+    expect(canAccessAuthenticatedRoute(qualidadeUser, "/qualidade/desbloqueio-producao")).toBe(true);
+    expect(canAccessAuthenticatedRoute(contractsUser, "/qualidade/bloqueio-producao")).toBe(false);
+    expect(
+      canAccessAuthenticatedRoute(
+        {
+          ...qualidadeUser,
+          modulosPorSistema: { VERTICEQUALI: ["OUTRO_MODULO"] },
+        },
+        "/qualidade/bloqueio-producao",
+      ),
+    ).toBe(false);
+    expect(canAccessAuthenticatedRoute(adminUser, "/qualidade/bloqueio-producao")).toBe(false);
   });
 });

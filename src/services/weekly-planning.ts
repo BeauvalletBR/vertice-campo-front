@@ -10,6 +10,7 @@ export interface WeeklyPlanningConfig {
   PCT_DIANTEIRO: number;
   PCT_PONTA_AGULHA: number;
   PCT_EXPORTACAO: number;
+  PCT_CHINA_SEMANA: number;
   PCT_PRODUCAO_CONGELADO: number;
   PCT_PRODUCAO_RESFRIADO: number;
   ALERTA_CONGELADO_KG: number;
@@ -44,6 +45,8 @@ export interface WeeklyPlanningProduct {
   MAT_PRIMA?: string | null;
   RESFCONG?: string | null;
   RENDIMENTO_PCT: number;
+  MERCADO?: string | null;
+  CHINA?: "S" | "N";
 }
 
 export interface WeeklyPlanningContractGroup {
@@ -55,6 +58,7 @@ export interface WeeklyPlanningContractGroup {
   RENDIMENTO_EFETIVO_PCT: number;
   SEQPRODUTOS: number[];
   COMPATIBILIDADE: "CADASTRO_MESTRE";
+  CHINA?: "S" | "N";
 }
 
 export interface WeeklyPlanningContract {
@@ -62,6 +66,8 @@ export interface WeeklyPlanningContract {
   NROCONTRATO: string;
   CLIENTE: string;
   DTA_EMBARQUE?: string | null;
+  SEMANA_PRODUCAO_EXPORTACAO?: string | null;
+  CHINA?: "S" | "N";
   SALDO_A_PLANEJAR?: number;
   PRODUTOS: WeeklyPlanningProduct[];
   GRUPOS?: WeeklyPlanningContractGroup[];
@@ -72,6 +78,11 @@ export interface WeeklyPlanningDay {
   ANIMAIS_ESCALA: number;
   ARROBA_MEDIA_ESCALA: number;
   ANIMAIS_SIMULADOS: number;
+  ANIMAIS_CHINA_ESCALA?: number;
+  ANIMAIS_CHINA_SIMULADOS?: number;
+  ANIMAIS_CHINA_TOTAL?: number;
+  PCT_CHINA_TOTAL?: number;
+  PERCENTUAL_CHINA_SIMULACAO?: number;
   ARROBA_MEDIA_SIMULACAO: number;
   SIMULACAO_MODO?: "COMPLETAR" | "ADICIONAR" | "LEGADO" | null;
   SIMULACAO_QUANTIDADE?: number;
@@ -80,6 +91,7 @@ export interface WeeklyPlanningDay {
   ANIMAIS_TOTAL: number;
   ARROBA_MEDIA_TOTAL: number;
   PECAS_DISPONIVEIS: number;
+  PECAS_CHINA_DISPONIVEIS?: number;
   PESO_CARCACA_BRUTO_KG: number;
   PESO_CARCACA_LIQUIDO_KG: number;
   PESO_MEDIO_TRASEIRO_PECA_KG?: number;
@@ -147,6 +159,7 @@ export interface WeeklyPlanningWeek {
   PCT_TRASEIRO: number;
   PCT_DIANTEIRO: number;
   PCT_PONTA_AGULHA: number;
+  PCT_CHINA_SEMANA?: number;
   VERSAO: number;
   DIAS_PRODUCAO: WeeklyPlanningDay[];
   ITENS: WeeklyPlanningItem[];
@@ -197,6 +210,7 @@ export interface DailySimulationPayload {
   modo: SimulationMode;
   quantidade: number;
   arroba_media: number;
+  percentual_china: number;
 }
 
 export interface AutomaticPlanningPreviewItem extends DistributionPayload {
@@ -383,6 +397,7 @@ export const weeklyPlanningApi = {
         pct_dianteiro: payload.PCT_DIANTEIRO,
         pct_ponta_agulha: payload.PCT_PONTA_AGULHA,
         pct_exportacao: payload.PCT_EXPORTACAO,
+        pct_china_semana: payload.PCT_CHINA_SEMANA,
         pct_producao_congelado: payload.PCT_PRODUCAO_CONGELADO,
         pct_producao_resfriado: payload.PCT_PRODUCAO_RESFRIADO,
         alerta_congelado_kg: payload.ALERTA_CONGELADO_KG,

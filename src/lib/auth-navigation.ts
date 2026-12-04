@@ -40,6 +40,9 @@ export const normalizeAuthenticatedRoute = (value: unknown): string | null => {
   if (url.pathname === "/rendimento" || url.pathname.startsWith("/rendimento/")) {
     return route;
   }
+  if (url.pathname === "/qualidade" || url.pathname.startsWith("/qualidade/")) {
+    return route;
+  }
 
   return null;
 };
@@ -85,6 +88,9 @@ export const canAccessAuthenticatedRoute = (
   }
   if (pathname === "/rendimento" || pathname.startsWith("/rendimento/")) {
     return hasAccessToRule(user, APP_ROUTE_ACCESS.rendimento);
+  }
+  if (pathname === "/qualidade" || pathname.startsWith("/qualidade/")) {
+    return hasAccessToRule(user, APP_ROUTE_ACCESS.qualidade);
   }
 
   return false;

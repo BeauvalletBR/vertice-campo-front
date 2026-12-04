@@ -1477,6 +1477,8 @@ function ContractsEmailDialog({
   const [loadingModels, setLoadingModels] = useState(false);
   const [working, setWorking] = useState<"saving" | "sending" | "deleting" | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [emailEditorOpen, setEmailEditorOpen] = useState(false);
+  const [emailEditorBackup, setEmailEditorBackup] = useState<ContractEmailDraft | null>(null);
   const [confirmSend, setConfirmSend] = useState(false);
   const [sendResult, setSendResult] = useState<{ status: "success" | "error"; message: string } | null>(null);
 
@@ -1517,6 +1519,8 @@ function ContractsEmailDialog({
     if (open) {
       setConfirmSend(false);
       setSendResult(null);
+      setEmailEditorOpen(false);
+      setEmailEditorBackup(null);
       void loadModels();
     }
   }, [open]);
@@ -1596,8 +1600,21 @@ function ContractsEmailDialog({
 
   const totalWeight = contracts.reduce((sum, contract) => sum + Number(contract.PESO_TOTAL || 0), 0);
   const busy = working !== null;
+  const openEmailEditor = () => {
+    setEmailEditorBackup({ ...draft });
+    setEmailEditorOpen(true);
+  };
+  const cancelEmailEditor = () => {
+    if (emailEditorBackup) setDraft(emailEditorBackup);
+    setEmailEditorBackup(null);
+    setEmailEditorOpen(false);
+  };
+  const applyEmailEditor = () => {
+    setEmailEditorBackup(null);
+    setEmailEditorOpen(false);
+  };
 
-  return <><Dialog open={open} onOpenChange={(next) => { if (!busy && !confirmSend && !sendResult) onOpenChange(next); }}>
+  return <><Dialog open={open} onOpenChange={(next) => { if (!busy && !emailEditorOpen && !confirmSend && !sendResult) onOpenChange(next); }}>
     <DialogContent className="max-h-[94vh] max-w-5xl overflow-y-auto border-[#BFCFDC] p-0">
       <DialogHeader className="border-b border-[#D7E2EA] bg-[#F3F7FA] px-6 py-5">
         <DialogTitle className="flex items-center gap-2 text-xl font-black text-[#102F53]"><Mail className="h-5 w-5 text-[#245C88]" />Enviar planilha de contratos</DialogTitle>
@@ -1616,22 +1633,40 @@ function ContractsEmailDialog({
             <div><label className="text-xs font-black text-[#526A80]">Nome para identificar a lista</label><Input value={draft.nome} onChange={(event) => setDraft((current) => ({ ...current, nome: event.target.value }))} placeholder="Ex.: Comercial e diretoria" /></div>
             <label className="flex items-center gap-2 rounded-lg border border-[#D4E0E9] bg-white p-3 text-xs font-bold text-[#365671]"><input type="checkbox" checked={draft.padrao} onChange={(event) => setDraft((current) => ({ ...current, padrao: event.target.checked }))} className="h-4 w-4 accent-[#173D6E]" />Usar como lista padrão</label>
             <div className="grid gap-2">
-              <Button type="button" disabled={!configured || busy || !draft.nome.trim() || emailListFromText(draft.para).length === 0} onClick={() => void saveModel()} className="bg-[#173D6E] text-white hover:bg-[#0F3157]"><Save className="mr-2 h-4 w-4" />{working === "saving" ? "Salvando..." : draft.id == null ? "Salvar destinatários" : "Atualizar destinatários"}</Button>
+              {draft.id == null && <Button type="button" disabled={!configured || busy || !draft.nome.trim() || emailListFromText(draft.para).length === 0} onClick={() => void saveModel()} className="bg-[#173D6E] text-white hover:bg-[#0F3157]"><Save className="mr-2 h-4 w-4" />{working === "saving" ? "Salvando..." : "Salvar nova lista"}</Button>}
+              <Button type="button" variant="outline" disabled={busy} onClick={openEmailEditor} className="border-[#73A6CE] bg-[#EFF7FD] font-black text-[#0F5F99] hover:bg-[#E2F1FC]"><Pencil className="mr-2 h-4 w-4" />Editar e-mail</Button>
               <Button type="button" variant="outline" disabled={busy} onClick={() => { setDraft(newContractEmailDraft()); setConfirmDelete(false); }} className="border-[#AFC1D1] text-[#31526F]"><Plus className="mr-2 h-4 w-4" />Cadastrar outra lista</Button>
               {draft.id != null && <Button type="button" variant="outline" disabled={busy} onClick={() => setConfirmDelete(true)} className="border-red-200 text-red-700 hover:bg-red-50"><Trash2 className="mr-2 h-4 w-4" />Remover lista</Button>}
             </div>
             {confirmDelete && <div className="rounded-lg border border-red-200 bg-red-50 p-3"><p className="text-xs font-bold text-red-800">Remover “{draft.nome}” das listas disponíveis?</p><div className="mt-2 flex gap-2"><Button size="sm" variant="outline" onClick={() => setConfirmDelete(false)}>Cancelar</Button><Button size="sm" disabled={busy} onClick={() => void removeModel()} className="bg-red-700 hover:bg-red-800">{working === "deleting" ? "Removendo..." : "Confirmar"}</Button></div></div>}
           </div>
-          <div className="space-y-4">
-            <div className="grid gap-3 md:grid-cols-2"><div><div className="flex items-center justify-between gap-2"><label className="text-xs font-black text-[#526A80]">E-mails que receberão a planilha *</label><span className="text-[10px] font-black text-[#245C88]">{emailListFromText(draft.para).length} e-mail(is)</span></div><Textarea value={draft.para} onChange={(event) => setDraft((current) => ({ ...current, para: event.target.value }))} placeholder="email1@empresa.com; email2@empresa.com" className="min-h-20" /><p className="mt-1 text-[10px] font-semibold text-[#71869A]">Digite os endereços separados por ponto e vírgula, vírgula ou uma linha para cada e-mail. Ao clicar em Salvar destinatários, essa sequência ficará gravada.</p></div><div className="grid gap-3"><div><label className="text-xs font-black text-[#526A80]">CC</label><Input value={draft.cc} onChange={(event) => setDraft((current) => ({ ...current, cc: event.target.value }))} placeholder="Cópia, separada por ;" /></div><div><label className="text-xs font-black text-[#526A80]">CCO</label><Input value={draft.cco} onChange={(event) => setDraft((current) => ({ ...current, cco: event.target.value }))} placeholder="Cópia oculta, separada por ;" /></div></div></div>
-            <div><label className="text-xs font-black text-[#526A80]">Título do e-mail *</label><Input value={draft.assunto} onChange={(event) => setDraft((current) => ({ ...current, assunto: event.target.value }))} /></div>
-            <div><label className="text-xs font-black text-[#526A80]">Corpo do e-mail *</label><Textarea value={draft.corpoHtml} onChange={(event) => setDraft((current) => ({ ...current, corpoHtml: event.target.value }))} className="min-h-40 font-mono text-xs" /><p className="mt-1 text-[10px] font-semibold text-[#71869A]">Aceita HTML simples, por exemplo: &lt;p&gt;texto&lt;/p&gt; e &lt;strong&gt;destaque&lt;/strong&gt;.</p></div>
+          <div className="space-y-4 rounded-xl border border-[#C6D7E4] bg-white p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#D9E4EC] pb-4"><div><p className="text-xs font-black uppercase tracking-wider text-[#60758A]">Dados carregados para o envio</p><p className="mt-1 text-sm text-[#526A80]">A lista selecionada apenas preenche estes dados. Você pode sobrescrevê-los antes de enviar.</p></div><Button type="button" size="sm" variant="outline" onClick={openEmailEditor} className="border-[#73A6CE] text-[#0F5F99]"><Pencil className="mr-2 h-3.5 w-3.5" />Editar</Button></div>
+            <div><p className="text-[10px] font-black uppercase tracking-wider text-[#71869A]">Para</p><p className="mt-1 break-words text-sm font-bold text-[#173D6E]">{emailListFromText(draft.para).join("; ") || "Nenhum destinatário informado"}</p></div>
+            {(emailListFromText(draft.cc).length > 0 || emailListFromText(draft.cco).length > 0) && <div className="grid gap-3 sm:grid-cols-2">{emailListFromText(draft.cc).length > 0 && <div><p className="text-[10px] font-black uppercase tracking-wider text-[#71869A]">CC</p><p className="mt-1 break-words text-xs font-bold text-[#365671]">{emailListFromText(draft.cc).join("; ")}</p></div>}{emailListFromText(draft.cco).length > 0 && <div><p className="text-[10px] font-black uppercase tracking-wider text-[#71869A]">CCO</p><p className="mt-1 break-words text-xs font-bold text-[#365671]">{emailListFromText(draft.cco).join("; ")}</p></div>}</div>}
+            <div className="rounded-lg border border-[#D7E2EA] bg-[#F7FAFC] p-4"><p className="text-[10px] font-black uppercase tracking-wider text-[#71869A]">Título</p><p className="mt-1 text-sm font-black text-[#173D6E]">{draft.assunto || "Sem título"}</p><p className="mt-3 line-clamp-4 whitespace-pre-wrap text-xs leading-5 text-[#526A80]">{draft.corpoHtml.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim() || "Sem mensagem"}</p></div>
           </div>
         </div>
         <div className="flex flex-col-reverse gap-2 border-t border-[#D7E2EA] pt-4 sm:flex-row sm:justify-between">
           <Button type="button" variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>Cancelar</Button>
           <Button type="button" disabled={busy || contracts.length === 0 || emailListFromText(draft.para).length === 0 || !draft.assunto.trim() || !draft.corpoHtml.trim()} onClick={() => setConfirmSend(true)} className="bg-[#0078D4] px-6 text-white hover:bg-[#106EBE]"><Send className="mr-2 h-4 w-4" />Enviar e-mail</Button>
         </div>
+      </div>
+    </DialogContent>
+  </Dialog>
+
+  <Dialog open={emailEditorOpen} onOpenChange={(next) => { if (!next && !busy) cancelEmailEditor(); }}>
+    <DialogContent className="max-h-[94vh] max-w-3xl overflow-y-auto border-[#AFC7DA] p-0">
+      <DialogHeader className="border-b border-[#D6E2EC] bg-[#EAF3FA] px-6 py-5">
+        <DialogTitle className="flex items-center gap-3 text-xl font-black text-[#103F69]"><span className="grid h-11 w-11 place-items-center rounded-full bg-[#0078D4] text-white"><Pencil className="h-5 w-5" /></span>Editar dados do e-mail</DialogTitle>
+        <DialogDescription>Estas alterações serão usadas somente neste envio e não modificam a lista de destinatários salva.</DialogDescription>
+      </DialogHeader>
+      <div className="space-y-4 px-6 pb-6">
+        <div><div className="flex items-center justify-between gap-2"><label className="text-xs font-black text-[#526A80]">E-mails que receberão a planilha *</label><span className="text-[10px] font-black text-[#245C88]">{emailListFromText(draft.para).length} e-mail(is)</span></div><Textarea value={draft.para} onChange={(event) => setDraft((current) => ({ ...current, para: event.target.value }))} placeholder="email1@empresa.com; email2@empresa.com" className="min-h-24" /><p className="mt-1 text-[10px] font-semibold text-[#71869A]">Separe os endereços por ponto e vírgula, vírgula ou uma linha para cada e-mail.</p></div>
+        <div className="grid gap-3 md:grid-cols-2"><div><label className="text-xs font-black text-[#526A80]">CC</label><Textarea value={draft.cc} onChange={(event) => setDraft((current) => ({ ...current, cc: event.target.value }))} placeholder="E-mails em cópia" className="min-h-20" /></div><div><label className="text-xs font-black text-[#526A80]">CCO</label><Textarea value={draft.cco} onChange={(event) => setDraft((current) => ({ ...current, cco: event.target.value }))} placeholder="E-mails em cópia oculta" className="min-h-20" /></div></div>
+        <div><label className="text-xs font-black text-[#526A80]">Título do e-mail *</label><Input value={draft.assunto} onChange={(event) => setDraft((current) => ({ ...current, assunto: event.target.value }))} /></div>
+        <div><label className="text-xs font-black text-[#526A80]">Corpo do e-mail *</label><Textarea value={draft.corpoHtml} onChange={(event) => setDraft((current) => ({ ...current, corpoHtml: event.target.value }))} className="min-h-48 font-mono text-xs" /><p className="mt-1 text-[10px] font-semibold text-[#71869A]">Aceita HTML simples, por exemplo: &lt;p&gt;texto&lt;/p&gt; e &lt;strong&gt;destaque&lt;/strong&gt;.</p></div>
+        <div className="flex flex-col-reverse gap-2 border-t border-[#D7E2EA] pt-4 sm:flex-row sm:justify-end"><Button type="button" variant="outline" onClick={cancelEmailEditor}>Cancelar alterações</Button><Button type="button" disabled={emailListFromText(draft.para).length === 0 || !draft.assunto.trim() || !draft.corpoHtml.trim()} onClick={applyEmailEditor} className="bg-[#0078D4] px-6 text-white hover:bg-[#106EBE]"><CheckCircle2 className="mr-2 h-4 w-4" />Aplicar neste envio</Button></div>
       </div>
     </DialogContent>
   </Dialog>

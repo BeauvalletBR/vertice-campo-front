@@ -76,6 +76,7 @@ import {
   confirmarAlertasChinaEscala,
   criarVinculosPedidosDiaEscala,
   editarRegistroManualEscala,
+  editarUkEscala,
   editarVinculoPedidoEscala,
   inativarEscala,
   inativarRegistroManualEscala,
@@ -2118,35 +2119,58 @@ export default function Escala() {
 
   const handleUkChange = async (
     row: EscalaLinha,
-    rowScaleId: number,
     checked: boolean,
   ) => {
     const key = getPlanningKey(row);
     const manualId = toNumber(row.ID_ESCALA_ITEM_MANUAL);
     const orderId = toNumber(row.ID_ESCALA_PEDIDO_VINCULO);
+    const origem = row.ORIGEM_REGISTRO === "MANUAL" ? "MANUAL" : "PEDIDO";
+    const idRegistro = origem === "MANUAL" ? manualId : orderId;
+    const versao = toNumber(
+      origem === "MANUAL"
+        ? row.VERSAO_REGISTRO
+        : row.VERSAO_REGISTRO || row.VERSAO_VINCULO,
+    ) || 1;
+    const valorAnterior = isUkPlanningRecord(row);
+
+    if (idRegistro <= 0) {
+      toast.error("Inclua o pedido na escala antes de marcar UK.");
+      return;
+    }
+
     setSavingUkKey(key);
+    setLines((atuais) => atuais.map((item) => (
+      getPlanningKey(item) === key ? { ...item, UK: checked ? 1 : 0 } : item
+    )));
 
     try {
-      if (row.ORIGEM_REGISTRO === "MANUAL" && manualId > 0) {
-        await editarRegistroManualEscala(
-          buildManualUpdatePayload(row, nroempresa, rowScaleId, { uk: checked }),
-        );
-      } else if (orderId > 0) {
-        await editarVinculoPedidoEscala(
-          buildOrderUpdatePayload(
-            row,
-            nroempresa,
-            { uk: checked },
-            paymentTermsByCode,
-          ),
-        );
-      } else {
-        throw new Error("Inclua o pedido na escala antes de marcar UK.");
-      }
+      const result = await editarUkEscala({
+        nroempresa,
+        origem,
+        id_registro: idRegistro,
+        versao,
+        uk: checked,
+      });
+
+      setLines((atuais) => atuais.map((item) => {
+        if (getPlanningKey(item) !== key) return item;
+        return origem === "MANUAL"
+          ? { ...item, UK: checked ? 1 : 0, VERSAO_REGISTRO: result.versao }
+          : {
+              ...item,
+              UK: checked ? 1 : 0,
+              VERSAO_REGISTRO: result.versao,
+              VERSAO_VINCULO: result.versao,
+            };
+      }));
 
       toast.success(checked ? "Pedido marcado como UK." : "Marcação UK removida.");
-      await refreshAll({ preserveScroll: true, background: true });
     } catch (error) {
+      setLines((atuais) => atuais.map((item) => (
+        getPlanningKey(item) === key
+          ? { ...item, UK: valorAnterior ? 1 : 0 }
+          : item
+      )));
       toast.error(
         error instanceof Error
           ? error.message
@@ -3998,13 +4022,9 @@ export default function Escala() {
                                       aria-label={`${isUkPlanningRecord(row) ? "Remover" : "Marcar"} pedido como UK`}
                                       disabled={!canManage || rowScaleId <= 0 || savingUkKey === getPlanningKey(row)}
                                       className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition focus:outline-none focus-visible:ring-2 focus-visible:ring-[#1B58A0]/30 disabled:cursor-not-allowed disabled:opacity-50 ${isUkPlanningRecord(row) ? "border-[#173D6E] bg-[#173D6E] text-white" : "border-[#AFC1D1] bg-white text-transparent hover:border-[#1B58A0]"}`}
-                                      onClick={() => void handleUkChange(row, rowScaleId, !isUkPlanningRecord(row))}
+                                      onClick={() => void handleUkChange(row, !isUkPlanningRecord(row))}
                                     >
-                                      {savingUkKey === getPlanningKey(row) ? (
-                                        <Loader2 className="h-3.5 w-3.5 animate-spin text-[#173D6E]" />
-                                      ) : (
-                                        <Check className="h-3.5 w-3.5" />
-                                      )}
+                                      <Check className={`h-3.5 w-3.5 ${savingUkKey === getPlanningKey(row) ? "animate-pulse" : ""}`} />
                                     </button>
                                   </TableCell>
 

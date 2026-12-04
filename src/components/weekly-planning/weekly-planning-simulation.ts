@@ -4,6 +4,7 @@ export interface SimulationDraft {
   mode: SimulationMode;
   quantity: number;
   averageArroba: number;
+  chinaPercent: number;
 }
 
 export interface SimulationPreview {
@@ -40,6 +41,7 @@ export const draftFromDay = (day: WeeklyPlanningDay): SimulationDraft | null => 
       ? Math.max(0, Math.trunc(Number(day.SIMULACAO_QUANTIDADE || 0)))
       : Math.max(0, Math.trunc(Number(day.SIMULACAO_QUANTIDADE ?? currentSimulated))),
     averageArroba: Math.max(0, Number(day.ARROBA_MEDIA_SIMULACAO || 0)),
+    chinaPercent: Math.max(0, Number(day.PERCENTUAL_CHINA_SIMULACAO ?? day.PCT_CHINA_TOTAL ?? 0)),
   };
 };
 

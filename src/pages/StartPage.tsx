@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   MapPin,
   PackageSearch,
+  ShieldAlert,
   UserCog,
   Users,
 } from "lucide-react";
@@ -89,6 +90,13 @@ const START_OPTIONS: StartOption[] = [
     route: "/pedidos-mi",
     icon: FileSignature,
     access: APP_ROUTE_ACCESS.pedidosMi,
+  },
+  {
+    title: "Qualidade",
+    description: "Aplicação de bloqueio e desbloqueio de caixas da produção.",
+    route: "/qualidade/bloqueio-producao",
+    icon: ShieldAlert,
+    access: APP_ROUTE_ACCESS.qualidade,
   },
   {
     title: "Teste rendimento",

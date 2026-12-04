@@ -42,6 +42,7 @@ const urls = {
   pedidoVinculoInsert: getBackendUrl("/escala/pedido-vinculo/insert"),
   pedidoVinculoInsertDia: getBackendUrl("/escala/pedido-vinculo/insert-dia"),
   pedidoVinculoEditar: getBackendUrl("/escala/pedido-vinculo/editar"),
+  ukEditar: getBackendUrl("/escala/uk/editar"),
   pedidoVinculoInativar: getBackendUrl("/escala/pedido-vinculo/inativar"),
   prazoPagamentoSelect: getBackendUrl("/escala/prazo-pagto/select"),
   chinaSincronizar: getBackendUrl("/escala/china/sincronizar"),
@@ -173,6 +174,14 @@ export const criarVinculosPedidosDiaEscala = (
 export const editarVinculoPedidoEscala = (
   payload: EditarVinculoPedidoPayload,
 ) => n8nPost<ApiMessage>(urls.pedidoVinculoEditar, payload);
+
+export const editarUkEscala = (payload: {
+  nroempresa: number;
+  origem: "PEDIDO" | "MANUAL";
+  id_registro: number;
+  versao: number;
+  uk: boolean;
+}) => n8nPost<ApiMessage & { uk: boolean; versao: number }>(urls.ukEditar, payload);
 
 export const inativarVinculoPedidoEscala = (
   payload: InativarVinculoPedidoPayload,
