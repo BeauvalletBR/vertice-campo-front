@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { BrowserMultiFormatReader, type IScannerControls } from "@zxing/browser";
-import { Camera, CheckCircle2, Loader2, ScanLine, Trash2, XCircle } from "lucide-react";
+import { Camera, CheckCircle2, Loader2, RefreshCw, ScanLine, Trash2, XCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -26,6 +26,7 @@ const statusText: Record<ScannerStatus, string> = {
 export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onComplete }: BarcodeScannerDialogProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controlsRef = useRef<IScannerControls | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const collectedRef = useRef<Set<string>>(new Set());
   const lastReadRef = useRef(Date.now());
   const statusTimerRef = useRef<number | null>(null);
@@ -34,6 +35,8 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
   const [deviceId, setDeviceId] = useState("");
   const [status, setStatus] = useState<ScannerStatus>("STARTING");
   const [lastCode, setLastCode] = useState("");
+  const [cameraError, setCameraError] = useState("");
+  const [startAttempt, setStartAttempt] = useState(0);
 
   const scheduleSearching = useCallback(() => {
     if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current);
@@ -63,6 +66,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
     lastReadRef.current = Date.now();
     setCodes([]);
     setLastCode("");
+    setCameraError("");
     setStatus("STARTING");
   }, [open]);
 
@@ -70,25 +74,63 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
     if (!open || !videoRef.current) return;
     const reader = new BrowserMultiFormatReader();
     let cancelled = false;
+    let timedOut = false;
     setStatus("STARTING");
+    setCameraError("");
     const onResult = (result: { getText: () => string } | undefined, _error: unknown, controls: IScannerControls) => {
       controlsRef.current = controls;
       if (result && !cancelled) registerCode(result.getText());
     };
-    const scannerPromise = deviceId
-      ? reader.decodeFromVideoDevice(deviceId, videoRef.current, onResult)
-      : reader.decodeFromConstraints(
-          { audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } } },
-          videoRef.current,
-          onResult,
-        );
-    void scannerPromise.then(async (controls) => {
+    const constraints: MediaStreamConstraints = {
+      audio: false,
+      video: deviceId
+        ? { deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+        : { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    };
+    const explainCameraError = (error: unknown) => {
+      const name = error instanceof DOMException ? error.name : "";
+      if (!window.isSecureContext) return "A câmera exige uma conexão HTTPS segura.";
+      if (!navigator.mediaDevices?.getUserMedia) return "Este navegador não disponibiliza acesso à câmera.";
+      if (name === "NotAllowedError" || name === "SecurityError") return "A permissão da câmera está bloqueada. No iPhone, toque em aA na barra do Safari, abra Ajustes do Site e permita a Câmera.";
+      if (name === "NotFoundError" || name === "OverconstrainedError") return "Nenhuma câmera compatível foi encontrada. Tente selecionar outra câmera.";
+      if (name === "NotReadableError" || name === "AbortError") return "A câmera está sendo usada por outro aplicativo ou não pôde ser iniciada.";
+      if (error instanceof Error && error.message === "camera-timeout") return "O celular não entregou a imagem da câmera. Confira a permissão do site e toque em Tentar novamente.";
+      return "Não foi possível iniciar a câmera. Confira a permissão do navegador e tente novamente.";
+    };
+    const startCamera = async () => {
+      if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) throw new Error("camera-unavailable");
+      const cameraRequest = navigator.mediaDevices.getUserMedia(constraints).then((stream) => {
+        if (cancelled || timedOut) {
+          stream.getTracks().forEach((track) => track.stop());
+          throw new Error("camera-timeout");
+        }
+        return stream;
+      });
+      const timeout = new Promise<never>((_, reject) => window.setTimeout(() => {
+        timedOut = true;
+        reject(new Error("camera-timeout"));
+      }, 10000));
+      const stream = await Promise.race([cameraRequest, timeout]);
+      if (cancelled) return;
+      streamRef.current = stream;
+      const video = videoRef.current;
+      if (!video) throw new Error("camera-unavailable");
+      video.srcObject = stream;
+      await video.play();
+      if (cancelled) return;
+      setStatus("SEARCHING");
+      const controls = await reader.decodeFromStream(stream, video, onResult);
       if (cancelled) return controls.stop();
       controlsRef.current = controls;
-      setStatus("SEARCHING");
       const available = await BrowserMultiFormatReader.listVideoInputDevices().catch(() => []);
       if (!cancelled) setDevices(available);
-    }).catch(() => { if (!cancelled) setStatus("ERROR"); });
+    };
+    void startCamera().catch((error) => {
+      if (!cancelled) {
+        setCameraError(explainCameraError(error));
+        setStatus("ERROR");
+      }
+    });
     const waitingTimer = window.setInterval(() => {
       if (Date.now() - lastReadRef.current > 4500) setStatus((current) => current === "SEARCHING" ? "WAITING" : current);
     }, 1000);
@@ -97,8 +139,11 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       window.clearInterval(waitingTimer);
       controlsRef.current?.stop();
       controlsRef.current = null;
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      if (videoRef.current) videoRef.current.srcObject = null;
     };
-  }, [deviceId, open, registerCode]);
+  }, [deviceId, open, registerCode, startAttempt]);
 
   useEffect(() => () => { if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current); }, []);
 
@@ -109,6 +154,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
   const discard = () => {
     if (saving) return;
     controlsRef.current?.stop();
+    streamRef.current?.getTracks().forEach((track) => track.stop());
     onOpenChange(false);
   };
   const finish = async () => {
@@ -144,11 +190,11 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
             <div className="relative min-h-0 flex-1 overflow-hidden">
               <video ref={videoRef} muted playsInline autoPlay className="h-full w-full object-cover" />
               {status !== "ERROR" && <div className="pointer-events-none absolute inset-0 flex items-center justify-center"><div className="relative h-28 w-[82%] max-w-2xl rounded-2xl border-2 border-white/90 shadow-[0_0_0_999px_rgba(3,18,34,0.36)] sm:h-40"><ScanLine className="absolute -left-8 top-1/2 h-6 w-6 -translate-y-1/2 text-white" /><div className="absolute left-3 right-3 top-1/2 h-0.5 -translate-y-1/2 animate-pulse bg-[#E30613] shadow-[0_0_10px_#E30613]" /></div></div>}
-              {status === "ERROR" && <div className="absolute inset-0 flex items-center justify-center p-8 text-center text-sm font-bold leading-6 text-white">{statusText.ERROR}</div>}
+              {status === "ERROR" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-8 text-center text-sm font-bold leading-6 text-white"><XCircle className="h-10 w-10 text-[#F28D98]" /><p>{cameraError || statusText.ERROR}</p><Button type="button" onClick={() => setStartAttempt((current) => current + 1)} className="h-11 bg-white font-black text-[#173D6E] hover:bg-[#EAF3FB]"><RefreshCw className="mr-2 h-4 w-4" /> Tentar novamente</Button></div>}
             </div>
             <div className={`m-3 flex shrink-0 items-center gap-3 rounded-xl border px-3 py-2.5 text-xs font-bold sm:text-sm ${statusColor}`}>
               {status === "STARTING" ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : status === "READ" ? <CheckCircle2 className="h-5 w-5 shrink-0" /> : status === "ERROR" ? <XCircle className="h-5 w-5 shrink-0" /> : <ScanLine className="h-5 w-5 shrink-0" />}
-              <div><p>{statusText[status]}</p>{lastCode && <p className="mt-0.5 break-all font-mono text-[11px] opacity-80">Último: {lastCode}</p>}</div>
+              <div><p>{status === "ERROR" ? (cameraError || statusText.ERROR) : statusText[status]}</p>{lastCode && <p className="mt-0.5 break-all font-mono text-[11px] opacity-80">Último: {lastCode}</p>}</div>
             </div>
           </div>
 
