@@ -192,6 +192,10 @@ export function BloqueioProducao() {
   };
 
   const blockScannedBoxes = async (codes: string[]) => {
+    if (!codes.length || codes.some((code) => code.trim().length > 14)) {
+      toast.error("Somente códigos de barras com até 14 caracteres podem ser salvos.");
+      return false;
+    }
     setSaving(true);
     try {
       const response = await qualidadeApi.bloquearCaixas({
@@ -214,6 +218,10 @@ export function BloqueioProducao() {
     const code = barcode.trim();
     if (!code) {
       toast.error("Digite ou escaneie o código de barras.");
+      return;
+    }
+    if (code.length > 14) {
+      toast.error("O código de barras deve possuir no máximo 14 caracteres.");
       return;
     }
     if (!reason.trim()) {
