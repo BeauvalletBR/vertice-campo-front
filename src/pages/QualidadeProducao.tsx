@@ -39,11 +39,23 @@ import {
   type QualidadeLoteBloqueado,
 } from "@/services/qualidade";
 
-const localDateParts = () => {
-  const now = new Date();
+const localDateTimeParts = (value: Date) => {
   return {
-    date: `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`,
-    time: `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`,
+    date: `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`,
+    time: `${String(value.getHours()).padStart(2, "0")}:${String(value.getMinutes()).padStart(2, "0")}`,
+  };
+};
+
+const localIntervalParts = () => {
+  const end = new Date();
+  const start = new Date(end.getTime() - 60 * 60 * 1000);
+  const startParts = localDateTimeParts(start);
+  const endParts = localDateTimeParts(end);
+  return {
+    startDate: startParts.date,
+    startTime: startParts.time,
+    endDate: endParts.date,
+    endTime: endParts.time,
   };
 };
 
@@ -90,7 +102,7 @@ function PageHeading({ mode }: { mode: "bloqueio" | "desbloqueio" }) {
         <div>
           <h1 className="text-xl font-black tracking-tight text-[#173D6E] sm:text-3xl">{blocking ? "Bloqueio Produção" : "Desbloqueio Produção"}</h1>
           <p className="mt-0.5 text-xs font-medium leading-5 text-[#60758A] sm:text-sm">
-            {blocking ? "Bloqueie todas as caixas registradas na hora anterior ao horário informado." : "Libere as caixas bloqueadas pela Qualidade após a análise."}
+            {blocking ? "Bloqueie as caixas registradas no intervalo de produção informado." : "Libere as caixas bloqueadas pela Qualidade após a análise."}
           </p>
         </div>
       </div>
@@ -111,9 +123,11 @@ function ProductionToggle({ value, onChange }: { value: QualidadeFormaProducao; 
 }
 
 export function BloqueioProducao() {
-  const initial = useMemo(localDateParts, []);
-  const [date, setDate] = useState(initial.date);
-  const [time, setTime] = useState(initial.time);
+  const initial = useMemo(localIntervalParts, []);
+  const [startDate, setStartDate] = useState(initial.startDate);
+  const [startTime, setStartTime] = useState(initial.startTime);
+  const [endDate, setEndDate] = useState(initial.endDate);
+  const [endTime, setEndTime] = useState(initial.endTime);
   const [production, setProduction] = useState<QualidadeFormaProducao>(1);
   const [reason, setReason] = useState("");
   const [result, setResult] = useState<QualidadeBuscaResultado | null>(null);
@@ -126,17 +140,22 @@ export function BloqueioProducao() {
   const [barcode, setBarcode] = useState("");
   const [scannerOpen, setScannerOpen] = useState(false);
 
-  const dataBase = `${date}T${time}:00`;
+  const dataInitial = `${startDate}T${startTime}:00`;
+  const dataFinal = `${endDate}T${endTime}:00`;
   const resetResult = () => setResult(null);
 
   const searchBoxes = async () => {
-    if (!date || !time) {
-      toast.error("Informe a data e a hora final do bloqueio.");
+    if (!startDate || !startTime || !endDate || !endTime) {
+      toast.error("Informe o início e o fim do intervalo.");
+      return;
+    }
+    if (new Date(dataFinal).getTime() <= new Date(dataInitial).getTime()) {
+      toast.error("O fim do intervalo deve ser posterior ao início.");
       return;
     }
     setLoading(true);
     try {
-      const response = await qualidadeApi.buscarCaixas(dataBase, production);
+      const response = await qualidadeApi.buscarCaixas(dataInitial, dataFinal, production);
       setResult(response);
       if (response.total_caixas === 0) toast.info("Nenhuma caixa encontrada nessa janela.");
     } catch (error) {
@@ -151,7 +170,8 @@ export function BloqueioProducao() {
     setSaving(true);
     try {
       const response = await qualidadeApi.bloquear({
-        dataBase,
+        dataInicial: dataInitial,
+        dataFinal,
         formaProducao: production,
         motivo: reason.trim(),
         incluirDesbloqueadas: includeReblocked,
@@ -192,8 +212,8 @@ export function BloqueioProducao() {
   };
 
   const blockScannedBoxes = async (codes: string[]) => {
-    if (!codes.length || codes.some((code) => code.trim().length > 14)) {
-      toast.error("Somente códigos de barras com até 14 caracteres podem ser salvos.");
+    if (!codes.length || codes.some((code) => !/^\d{1,14}$/.test(code.trim()))) {
+      toast.error("Somente códigos numéricos com até 14 dígitos podem ser salvos.");
       return false;
     }
     setSaving(true);
@@ -220,8 +240,8 @@ export function BloqueioProducao() {
       toast.error("Digite ou escaneie o código de barras.");
       return;
     }
-    if (code.length > 14) {
-      toast.error("O código de barras deve possuir no máximo 14 caracteres.");
+    if (!/^\d{1,14}$/.test(code)) {
+      toast.error("O código de barras deve conter somente números e no máximo 14 dígitos.");
       return;
     }
     if (!reason.trim()) {
@@ -248,7 +268,7 @@ export function BloqueioProducao() {
     <div className="min-h-full bg-[#F3F6F9] px-3 py-4 pb-28 sm:px-6 sm:py-5 md:pb-6 lg:px-8">
       <div className="mx-auto max-w-[1180px] space-y-4 sm:space-y-5">
         <PageHeading mode="bloqueio" />
-        <OperationalNotice>{mode === "JANELA" ? "O horário informado é o fim da janela. O sistema busca e bloqueia todas as caixas registradas desde uma hora antes até esse horário." : "O bloqueio manual afeta somente a caixa informada. Digite o código ou use a câmera do celular para escanear a etiqueta."}</OperationalNotice>
+        <OperationalNotice>{mode === "JANELA" ? "Defina livremente o início e o fim. Por padrão, o sistema abre a última hora até o momento atual." : "O bloqueio manual afeta somente a caixa informada. Digite o código ou use a câmera do celular para escanear a etiqueta."}</OperationalNotice>
 
         <div className="grid grid-cols-2 rounded-2xl border border-[#C8D6E4] bg-white p-1.5 shadow-sm">
           <button type="button" onClick={() => setMode("JANELA")} className={`flex h-12 items-center justify-center gap-2 rounded-xl text-xs font-black transition sm:text-sm ${mode === "JANELA" ? "bg-[#173D6E] text-white shadow-sm" : "text-[#526A82] hover:bg-[#F3F6F9]"}`}><Clock3 className="h-4 w-4" /> Por horário</button>
@@ -258,15 +278,15 @@ export function BloqueioProducao() {
         <Card className={`${mode === "JANELA" ? "block" : "hidden"} overflow-hidden rounded-2xl border-[#D8E2EC] shadow-[0_8px_24px_rgba(23,61,110,0.07)]`}>
           <CardHeader className="border-b border-[#E2E9F0] p-4 sm:px-6 sm:pb-4 sm:pt-6"><CardTitle className="flex items-center gap-2 text-base font-black text-[#173D6E]"><Clock3 className="h-5 w-5" /> Ocorrência no detector</CardTitle></CardHeader>
           <CardContent className="space-y-4 p-4 sm:space-y-5 sm:p-6">
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-[170px_150px_minmax(230px,1fr)_180px] md:items-end md:gap-4">
-              <div className="space-y-2"><Label htmlFor="quality-date" className="text-[10px] font-black uppercase tracking-wider text-[#52708E] sm:text-[11px]">Data base</Label><Input id="quality-date" type="date" value={date} onChange={(event) => { setDate(event.target.value); resetResult(); }} className="h-12 rounded-xl border-[#C8D6E4] px-2 text-sm font-bold text-[#173D6E] sm:px-3" /></div>
-              <div className="space-y-2"><Label htmlFor="quality-time" className="text-[10px] font-black uppercase tracking-wider text-[#52708E] sm:text-[11px]">Hora final</Label><Input id="quality-time" type="time" value={time} onChange={(event) => { setTime(event.target.value); resetResult(); }} className="h-12 rounded-xl border-[#C8D6E4] px-2 text-sm font-bold text-[#173D6E] sm:px-3" /></div>
-              <div className="col-span-2 space-y-2 md:col-span-1"><Label className="text-[10px] font-black uppercase tracking-wider text-[#52708E] sm:text-[11px]">Produção</Label><ProductionToggle value={production} onChange={(value) => { setProduction(value); resetResult(); }} /></div>
-              <Button onClick={() => void searchBoxes()} disabled={loading} className="col-span-2 h-12 rounded-xl bg-[#173D6E] text-sm font-black shadow-sm hover:bg-[#214F83] md:col-span-1">{loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />} Buscar caixas</Button>
+            <div className="grid gap-3 md:grid-cols-[minmax(250px,1fr)_minmax(250px,1fr)_minmax(230px,1fr)_180px] md:items-end md:gap-4">
+              <div className="space-y-2"><Label className="text-[10px] font-black uppercase tracking-wider text-[#52708E] sm:text-[11px]">Início do intervalo</Label><div className="grid grid-cols-[1fr_110px] gap-2"><Input aria-label="Data inicial" type="date" value={startDate} onChange={(event) => { setStartDate(event.target.value); resetResult(); }} className="h-12 rounded-xl border-[#C8D6E4] px-2 text-sm font-bold text-[#173D6E]" /><Input aria-label="Hora inicial" type="time" value={startTime} onChange={(event) => { setStartTime(event.target.value); resetResult(); }} className="h-12 rounded-xl border-[#C8D6E4] px-2 text-sm font-bold text-[#173D6E]" /></div></div>
+              <div className="space-y-2"><Label className="text-[10px] font-black uppercase tracking-wider text-[#52708E] sm:text-[11px]">Fim do intervalo</Label><div className="grid grid-cols-[1fr_110px] gap-2"><Input aria-label="Data final" type="date" value={endDate} onChange={(event) => { setEndDate(event.target.value); resetResult(); }} className="h-12 rounded-xl border-[#C8D6E4] px-2 text-sm font-bold text-[#173D6E]" /><Input aria-label="Hora final" type="time" value={endTime} onChange={(event) => { setEndTime(event.target.value); resetResult(); }} className="h-12 rounded-xl border-[#C8D6E4] px-2 text-sm font-bold text-[#173D6E]" /></div></div>
+              <div className="space-y-2"><Label className="text-[10px] font-black uppercase tracking-wider text-[#52708E] sm:text-[11px]">Produção</Label><ProductionToggle value={production} onChange={(value) => { setProduction(value); resetResult(); }} /></div>
+              <Button onClick={() => void searchBoxes()} disabled={loading} className="h-12 rounded-xl bg-[#173D6E] text-sm font-black shadow-sm hover:bg-[#214F83]">{loading ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Search className="mr-2 h-4 w-4" />} Buscar caixas</Button>
             </div>
             <div className="rounded-xl border border-[#B9D2E9] bg-[#EAF4FC] px-3 py-3 text-xs font-bold leading-5 text-[#31597D] sm:px-4 sm:text-sm">
-              <span className="block text-[9px] font-black uppercase tracking-widest text-[#52708E] sm:hidden">Janela de bloqueio</span>
-              Uma hora antes de {formatInputDate(date)} às {time || "—"} até esse horário · {production === 1 ? "Desossa" : "Miúdos"}
+              <span className="block text-[9px] font-black uppercase tracking-widest text-[#52708E] sm:hidden">Intervalo selecionado</span>
+              {formatInputDate(startDate)} às {startTime || "—"} até {formatInputDate(endDate)} às {endTime || "—"} · {production === 1 ? "Desossa" : "Miúdos"}
             </div>
             <div className="space-y-2"><Label htmlFor="block-reason" className="text-[10px] font-black uppercase tracking-wider text-[#52708E] sm:text-[11px]">Motivo (obrigatório)</Label><Textarea id="block-reason" value={reason} onChange={(event) => setReason(event.target.value)} placeholder="Descreva a ocorrência no detector." className="min-h-[104px] resize-y rounded-xl border-[#C8D6E4] text-base sm:min-h-[90px] sm:text-sm" maxLength={1000} /></div>
           </CardContent>
@@ -320,7 +340,7 @@ export function BloqueioProducao() {
               <div className="space-y-2">
                 <Label htmlFor="manual-barcode" className="text-[10px] font-black uppercase tracking-wider text-[#52708E] sm:text-[11px]">Código de barras da caixa</Label>
                 <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-                  <Input id="manual-barcode" value={barcode} onChange={(event) => setBarcode(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void blockSingleBox(); }} inputMode="text" autoComplete="off" placeholder="Digite ou use a câmera" className="h-12 rounded-xl border-[#9FB7CE] text-base font-black tracking-wide text-[#173D6E]" />
+                  <Input id="manual-barcode" value={barcode} onChange={(event) => setBarcode(event.target.value.replace(/\D/g, "").slice(0, 14))} onKeyDown={(event) => { if (event.key === "Enter") void blockSingleBox(); }} inputMode="numeric" maxLength={14} autoComplete="off" placeholder="Digite ou use a câmera" className="h-12 rounded-xl border-[#9FB7CE] text-base font-black tracking-wide text-[#173D6E]" />
                   <Button type="button" variant="outline" onClick={openScanner} className="h-12 rounded-xl border-[#1B58A0] px-5 font-black text-[#1B58A0] hover:bg-[#EDF4FA]"><Camera className="mr-2 h-5 w-5" /> Abrir leitura contínua</Button>
                 </div>
               </div>

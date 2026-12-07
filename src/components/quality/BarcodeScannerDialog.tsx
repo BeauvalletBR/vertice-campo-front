@@ -13,7 +13,7 @@ interface BarcodeScannerDialogProps {
   onComplete: (values: string[]) => Promise<boolean>;
 }
 
-type ScannerStatus = "IDLE" | "STARTING" | "SEARCHING" | "READ" | "DUPLICATE" | "INVALID" | "WAITING" | "ERROR";
+type ScannerStatus = "IDLE" | "STARTING" | "SEARCHING" | "CONFIRMING" | "READ" | "DUPLICATE" | "INVALID" | "WAITING" | "ERROR";
 type CameraOption = { id: string; label: string };
 
 const getTechnicalCameraError = (error: unknown, stage: string) => {
@@ -35,14 +35,6 @@ const getTechnicalCameraError = (error: unknown, stage: string) => {
 
 const formats = [
   BarcodeFormat.CODE_128,
-  BarcodeFormat.CODE_39,
-  BarcodeFormat.CODE_93,
-  BarcodeFormat.EAN_13,
-  BarcodeFormat.EAN_8,
-  BarcodeFormat.ITF,
-  BarcodeFormat.UPC_A,
-  BarcodeFormat.UPC_E,
-  BarcodeFormat.CODABAR,
 ];
 
 export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onComplete }: BarcodeScannerDialogProps) {
@@ -50,6 +42,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
   const controlsRef = useRef<IScannerControls | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const collectedRef = useRef<Set<string>>(new Set());
+  const candidateRef = useRef<{ value: string; count: number; readAt: number } | null>(null);
   const lastReadRef = useRef(Date.now());
   const statusTimerRef = useRef<number | null>(null);
   const videoHealthTimerRef = useRef<number | null>(null);
@@ -72,14 +65,26 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
   const registerCode = useCallback((rawValue: string) => {
     const value = rawValue.trim();
     if (!value) return;
-    lastReadRef.current = Date.now();
+    const now = Date.now();
+    lastReadRef.current = now;
     setLastCode(value);
-    if (value.length > 14) {
+    if (!/^\d{1,14}$/.test(value)) {
       setStatus("INVALID");
       if (navigator.vibrate) navigator.vibrate([100, 60, 100]);
       scheduleSearching();
       return;
     }
+    const previousCandidate = candidateRef.current;
+    if (!previousCandidate || previousCandidate.value !== value || now - previousCandidate.readAt > 2500) {
+      candidateRef.current = { value, count: 1, readAt: now };
+      setStatus("CONFIRMING");
+      scheduleSearching();
+      return;
+    }
+    const confirmationCount = previousCandidate.count + 1;
+    candidateRef.current = { value, count: confirmationCount, readAt: now };
+    if (confirmationCount < 2) return;
+    candidateRef.current = null;
     if (collectedRef.current.has(value)) {
       setStatus("DUPLICATE");
       scheduleSearching();
@@ -243,6 +248,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
   useEffect(() => {
     if (open) {
       collectedRef.current = new Set();
+      candidateRef.current = null;
       setCodes([]);
       setLastCode("");
       setCameraError("");
@@ -302,9 +308,10 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
 
   const statusMessage = status === "STARTING" ? "Iniciando a câmera…"
     : status === "SEARCHING" ? "Pronto. Aponte para o próximo código."
+      : status === "CONFIRMING" ? "Confirmando a leitura… mantenha a etiqueta parada."
       : status === "READ" ? "Código lido e adicionado à lista."
         : status === "DUPLICATE" ? "Este código já está na lista. Continue com a próxima caixa."
-          : status === "INVALID" ? `Código ignorado: o limite é 14 caracteres (${lastCode.length} recebidos).`
+      : status === "INVALID" ? "Código ignorado: aceite somente números, com no máximo 14 dígitos."
           : status === "WAITING" ? "Ainda não consegui ler. Aproxime a etiqueta e evite reflexos."
             : cameraError;
 

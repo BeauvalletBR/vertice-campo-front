@@ -6,6 +6,7 @@ export interface QualidadeBuscaResultado {
   success: boolean;
   data_base: string;
   data_inicial: string;
+  data_final: string;
   forma_producao: QualidadeFormaProducao;
   forma_producao_descricao: string;
   total_caixas: number;
@@ -59,17 +60,19 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
 };
 
 export const qualidadeApi = {
-  buscarCaixas: (dataBase: string, formaProducao: QualidadeFormaProducao) =>
+  buscarCaixas: (dataInicial: string, dataFinal: string, formaProducao: QualidadeFormaProducao) =>
     request<QualidadeBuscaResultado>("/qualidade/bloqueio-producao/buscar", {
       method: "POST",
       body: JSON.stringify({
-        data_base: dataBase,
+        data_inicial: dataInicial,
+        data_final: dataFinal,
         forma_producao: formaProducao,
       }),
     }),
 
   bloquear: (payload: {
-    dataBase: string;
+    dataInicial: string;
+    dataFinal: string;
     formaProducao: QualidadeFormaProducao;
     motivo: string;
     incluirDesbloqueadas: boolean;
@@ -77,7 +80,8 @@ export const qualidadeApi = {
     request<QualidadeRespostaOperacao>("/qualidade/bloqueio-producao/bloquear", {
       method: "POST",
       body: JSON.stringify({
-        data_base: payload.dataBase,
+        data_inicial: payload.dataInicial,
+        data_final: payload.dataFinal,
         forma_producao: payload.formaProducao,
         motivo: payload.motivo,
         incluir_desbloqueadas: payload.incluirDesbloqueadas,
