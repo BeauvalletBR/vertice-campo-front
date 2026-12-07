@@ -199,12 +199,9 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       video.playsInline = true;
       video.setAttribute("playsinline", "true");
       video.setAttribute("webkit-playsinline", "true");
-      await video.play().catch((playError) => {
-        throw new DOMException(
-          `O Safari recusou a reprodução do vídeo: ${String((playError as Error)?.message || playError)}`,
-          "VideoPlayError",
-        );
-      });
+      // O html5-qrcode já inicia a reprodução internamente. Chamar play() outra
+      // vez no iOS pode abortar o fluxo ativo com "The operation was aborted".
+      // A saúde do vídeo é confirmada abaixo pela resolução e pelos frames.
 
       const track = video.srcObject instanceof MediaStream ? video.srcObject.getVideoTracks()[0] : null;
       const settings = track?.getSettings();
@@ -222,9 +219,10 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       setStatus("SEARCHING");
 
       videoHealthTimerRef.current = window.setTimeout(() => {
-        const quality = typeof video.getVideoPlaybackQuality === "function" ? video.getVideoPlaybackQuality() : null;
         const hasDimensions = video.videoWidth > 0 && video.videoHeight > 0;
-        const hasFrames = quality ? quality.totalVideoFrames > 0 : video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+        // Em alguns iPhones totalVideoFrames permanece 0 para MediaStream mesmo
+        // com vídeo válido; readyState + dimensões são o indicador confiável.
+        const hasFrames = video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
         const diagnostic = buildLiveDiagnostic();
         setLiveDiagnostic(diagnostic);
         if (!hasDimensions || !hasFrames || video.paused || track?.readyState === "ended") {
@@ -311,7 +309,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       <DialogContent className="flex h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-6xl flex-col overflow-hidden rounded-2xl border-0 p-0 sm:h-[min(820px,calc(100dvh-2rem))]">
         <DialogHeader className="shrink-0 border-b border-[#DCE6EF] px-4 pb-3 pt-4 sm:px-6 sm:pt-5">
           <div className="flex items-start justify-between gap-3 pr-8">
-            <div><DialogTitle className="flex items-center gap-2 text-lg font-black text-[#173D6E] sm:text-xl"><Camera className="h-5 w-5" /> Leitura contínua de caixas</DialogTitle><DialogDescription className="mt-1 text-xs leading-5 text-[#60758A] sm:text-sm">Leia uma etiqueta após a outra. Nada será salvo até você concluir. <span className="whitespace-nowrap font-black text-[#1B58A0]">Leitor diagnóstico v7</span></DialogDescription></div>
+            <div><DialogTitle className="flex items-center gap-2 text-lg font-black text-[#173D6E] sm:text-xl"><Camera className="h-5 w-5" /> Leitura contínua de caixas</DialogTitle><DialogDescription className="mt-1 text-xs leading-5 text-[#60758A] sm:text-sm">Leia uma etiqueta após a outra. Nada será salvo até você concluir. <span className="whitespace-nowrap font-black text-[#1B58A0]">Leitor diagnóstico v8</span></DialogDescription></div>
             <div className="shrink-0 rounded-xl bg-[#173D6E] px-3 py-2 text-center text-white"><strong className="block text-xl font-black leading-none">{codes.length}</strong><span className="text-[9px] font-bold uppercase tracking-wider">coletadas</span></div>
           </div>
         </DialogHeader>
