@@ -51,6 +51,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
   const collectedRef = useRef<Set<string>>(new Set());
   const lastReadRef = useRef(Date.now());
   const statusTimerRef = useRef<number | null>(null);
+  const videoHealthTimerRef = useRef<number | null>(null);
   const [codes, setCodes] = useState<string[]>([]);
   const [status, setStatus] = useState<ScannerStatus>("IDLE");
   const [lastCode, setLastCode] = useState("");
@@ -59,6 +60,8 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
   const [cameraStage, setCameraStage] = useState("");
   const [devices, setDevices] = useState<CameraOption[]>([]);
   const [deviceId, setDeviceId] = useState("");
+  const [recommendedDeviceId, setRecommendedDeviceId] = useState("");
+  const [liveDiagnostic, setLiveDiagnostic] = useState("");
 
   const scheduleSearching = useCallback(() => {
     if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current);
@@ -83,6 +86,10 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
   }, [scheduleSearching]);
 
   const stopReader = useCallback(async () => {
+    if (videoHealthTimerRef.current) {
+      window.clearTimeout(videoHealthTimerRef.current);
+      videoHealthTimerRef.current = null;
+    }
     const reader = readerRef.current;
     readerRef.current = null;
     if (!reader) return;
@@ -121,6 +128,8 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
     if (readerRef.current) await stopReader();
     setCameraError("");
     setTechnicalError("");
+    setLiveDiagnostic("");
+    setRecommendedDeviceId("");
     setCameraStage("Solicitando acesso à câmera do aparelho…");
     setStatus("STARTING");
     lastReadRef.current = Date.now();
@@ -166,11 +175,65 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       startFinished = true;
       if (startTimeout) window.clearTimeout(startTimeout);
       setCameraStage("Câmera aberta. Preparando a leitura…");
-      setStatus("SEARCHING");
       const cameras = await Html5Qrcode.getCameras().catch(() => []);
       setDevices(cameras.map((camera) => ({ id: camera.id, label: camera.label })));
       const active = reader.getRunningTrackSettings().deviceId;
       if (active) setDeviceId(active);
+      const activeCamera = cameras.find((camera) => camera.id === active);
+      const isUltraWide = /ultra|0[,.]5|ultrawide/i.test(activeCamera?.label || "");
+      const regularRearCamera = cameras.find((camera) => {
+        const label = camera.label || "";
+        return /traseira|back|rear|environment/i.test(label)
+          && !/ultra|0[,.]5|ultrawide|frontal|front/i.test(label);
+      });
+      if (isUltraWide && regularRearCamera && regularRearCamera.id !== active) {
+        setRecommendedDeviceId(regularRearCamera.id);
+      }
+
+      const scannerElement = document.getElementById(scannerId);
+      const video = scannerElement?.querySelector("video") as HTMLVideoElement | null;
+      if (!video) {
+        throw new DOMException("O leitor iniciou, mas não criou o elemento de vídeo.", "VideoElementMissing");
+      }
+      video.muted = true;
+      video.playsInline = true;
+      video.setAttribute("playsinline", "true");
+      video.setAttribute("webkit-playsinline", "true");
+      await video.play().catch((playError) => {
+        throw new DOMException(
+          `O Safari recusou a reprodução do vídeo: ${String((playError as Error)?.message || playError)}`,
+          "VideoPlayError",
+        );
+      });
+
+      const track = video.srcObject instanceof MediaStream ? video.srcObject.getVideoTracks()[0] : null;
+      const settings = track?.getSettings();
+      const buildLiveDiagnostic = () => {
+        const quality = typeof video.getVideoPlaybackQuality === "function" ? video.getVideoPlaybackQuality() : null;
+        return [
+          `camera=${activeCamera?.label || settings?.deviceId || "não identificada"}`,
+          `track=${track?.readyState || "ausente"}; enabled=${String(track?.enabled)}; muted=${String(track?.muted)}`,
+          `video=${video.videoWidth}x${video.videoHeight}; readyState=${video.readyState}; paused=${video.paused}`,
+          `frames=${quality?.totalVideoFrames ?? "não informado"}`,
+          `facingMode=${settings?.facingMode || "não informado"}`,
+        ].join("\n");
+      };
+      setLiveDiagnostic(buildLiveDiagnostic());
+      setStatus("SEARCHING");
+
+      videoHealthTimerRef.current = window.setTimeout(() => {
+        const quality = typeof video.getVideoPlaybackQuality === "function" ? video.getVideoPlaybackQuality() : null;
+        const hasDimensions = video.videoWidth > 0 && video.videoHeight > 0;
+        const hasFrames = quality ? quality.totalVideoFrames > 0 : video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA;
+        const diagnostic = buildLiveDiagnostic();
+        setLiveDiagnostic(diagnostic);
+        if (!hasDimensions || !hasFrames || video.paused || track?.readyState === "ended") {
+          setCameraError("A câmera foi autorizada, mas o iPhone não entregou imagem ao leitor.");
+          setTechnicalError(`${diagnostic}\n${getTechnicalCameraError(new Error("Fluxo de vídeo sem quadros"), "verificação dos frames")}`);
+          setStatus("ERROR");
+          void stopReader();
+        }
+      }, 4500);
     } catch (error) {
       if (startTimeout) window.clearTimeout(startTimeout);
       setTechnicalError(getTechnicalCameraError(error, startFinished ? "preparação do leitor" : "abertura da câmera"));
@@ -191,6 +254,8 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       setCameraStage("");
       setDevices([]);
       setDeviceId("");
+      setRecommendedDeviceId("");
+      setLiveDiagnostic("");
       setStatus("IDLE");
       return;
     }
@@ -212,6 +277,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
 
   const changeCamera = async (nextDeviceId: string) => {
     setDeviceId(nextDeviceId);
+    if (nextDeviceId) window.localStorage.setItem("quality-preferred-camera", nextDeviceId);
     await startCamera(nextDeviceId || undefined);
   };
 
@@ -245,14 +311,14 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       <DialogContent className="flex h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-6xl flex-col overflow-hidden rounded-2xl border-0 p-0 sm:h-[min(820px,calc(100dvh-2rem))]">
         <DialogHeader className="shrink-0 border-b border-[#DCE6EF] px-4 pb-3 pt-4 sm:px-6 sm:pt-5">
           <div className="flex items-start justify-between gap-3 pr-8">
-            <div><DialogTitle className="flex items-center gap-2 text-lg font-black text-[#173D6E] sm:text-xl"><Camera className="h-5 w-5" /> Leitura contínua de caixas</DialogTitle><DialogDescription className="mt-1 text-xs leading-5 text-[#60758A] sm:text-sm">Leia uma etiqueta após a outra. Nada será salvo até você concluir. <span className="whitespace-nowrap font-black text-[#1B58A0]">Leitor diagnóstico v6</span></DialogDescription></div>
+            <div><DialogTitle className="flex items-center gap-2 text-lg font-black text-[#173D6E] sm:text-xl"><Camera className="h-5 w-5" /> Leitura contínua de caixas</DialogTitle><DialogDescription className="mt-1 text-xs leading-5 text-[#60758A] sm:text-sm">Leia uma etiqueta após a outra. Nada será salvo até você concluir. <span className="whitespace-nowrap font-black text-[#1B58A0]">Leitor diagnóstico v7</span></DialogDescription></div>
             <div className="shrink-0 rounded-xl bg-[#173D6E] px-3 py-2 text-center text-white"><strong className="block text-xl font-black leading-none">{codes.length}</strong><span className="text-[9px] font-bold uppercase tracking-wider">coletadas</span></div>
           </div>
         </DialogHeader>
 
         <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,1.45fr)_minmax(310px,.75fr)]">
           <div className="flex min-h-[320px] flex-col bg-[#06182C] lg:min-h-0">
-            {devices.length > 1 && <div className="shrink-0 border-b border-white/15 bg-[#0C2744] p-3"><label className="mb-1 block text-[9px] font-black uppercase tracking-wider text-white/70">Câmera</label><select value={deviceId} onChange={(event) => void changeCamera(event.target.value)} className="h-10 w-full rounded-lg border border-white/20 bg-[#173D6E] px-3 text-sm font-bold text-white outline-none">{devices.map((device, index) => <option key={device.id} value={device.id}>{device.label || `Câmera ${index + 1}`}</option>)}</select></div>}
+            {devices.length > 1 && <div className="shrink-0 border-b border-white/15 bg-[#0C2744] p-3"><label className="mb-1 block text-[9px] font-black uppercase tracking-wider text-white/70">Câmera</label><select value={deviceId} onChange={(event) => void changeCamera(event.target.value)} className="h-10 w-full rounded-lg border border-white/20 bg-[#173D6E] px-3 text-sm font-bold text-white outline-none">{devices.map((device, index) => <option key={device.id} value={device.id}>{device.label || `Câmera ${index + 1}`}</option>)}</select>{recommendedDeviceId && <button type="button" onClick={() => void changeCamera(recommendedDeviceId)} className="mt-2 w-full rounded-lg border border-[#F0C36D] bg-[#FFF4D6] px-3 py-2 text-xs font-black text-[#6E4A08]">Usar câmera traseira padrão em vez da ultra-angular</button>}</div>}
             <div className="relative min-h-0 flex-1 overflow-hidden">
               <div id={scannerId} className="h-full min-h-[260px] w-full overflow-hidden [&_canvas]:hidden [&_video]:h-full [&_video]:w-full [&_video]:object-cover" />
               {status === "IDLE" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-[#06182C] p-8 text-center text-white"><Camera className="h-12 w-12 text-[#8FB2D2]" /><div><p className="text-base font-black">Câmera pronta para iniciar</p><p className="mt-1 text-xs font-medium text-white/70">Toque abaixo para ativar a leitura em tempo real.</p></div><Button type="button" onClick={() => void startCamera()} className="h-12 bg-white px-7 font-black text-[#173D6E] hover:bg-[#EAF3FB]"><Camera className="mr-2 h-5 w-5" /> Iniciar câmera</Button></div>}
@@ -260,7 +326,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
               {status === "ERROR" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-[#06182C] p-5 text-center text-sm font-bold leading-6 text-white"><XCircle className="h-10 w-10 shrink-0 text-[#F28D98]" /><p>{cameraError}</p>{technicalError && <details className="w-full max-w-xl rounded-lg border border-white/20 bg-black/20 p-3 text-left"><summary className="cursor-pointer text-xs font-black text-[#BFD9F1]">Ver diagnóstico técnico</summary><pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[10px] font-medium leading-4 text-white/80">{technicalError}</pre><button type="button" onClick={() => void navigator.clipboard?.writeText(technicalError)} className="mt-2 text-xs font-black text-white underline">Copiar diagnóstico</button></details>}<Button type="button" onClick={() => void startCamera()} className="h-11 shrink-0 bg-white font-black text-[#173D6E] hover:bg-[#EAF3FB]"><Camera className="mr-2 h-4 w-4" /> Tentar novamente</Button></div>}
               {(status === "SEARCHING" || status === "READ" || status === "DUPLICATE" || status === "WAITING") && <div className="pointer-events-none absolute inset-x-[8%] top-1/2 h-0.5 bg-[#E30613] shadow-[0_0_10px_#E30613]" />}
             </div>
-            {status !== "IDLE" && <div className={`m-3 flex shrink-0 items-center gap-3 rounded-xl border px-3 py-2.5 text-xs font-bold sm:text-sm ${status === "READ" ? "border-[#5CB890] bg-[#EAF7F1] text-[#126245]" : status === "DUPLICATE" || status === "WAITING" ? "border-[#E2B964] bg-[#FFF7E5] text-[#7A5210]" : status === "ERROR" ? "border-[#E4A4AC] bg-[#FFF0F1] text-[#A51E2D]" : "border-[#75A3CD] bg-[#EAF3FB] text-[#194E82]"}`}>{status === "STARTING" ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : status === "READ" ? <CheckCircle2 className="h-5 w-5 shrink-0" /> : status === "ERROR" ? <XCircle className="h-5 w-5 shrink-0" /> : <ScanLine className="h-5 w-5 shrink-0" />}<div><p>{statusMessage}</p>{lastCode && <p className="mt-0.5 break-all font-mono text-[11px] opacity-80">Último: {lastCode}</p>}</div></div>}
+            {status !== "IDLE" && <div className={`m-3 flex shrink-0 items-start gap-3 rounded-xl border px-3 py-2.5 text-xs font-bold sm:text-sm ${status === "READ" ? "border-[#5CB890] bg-[#EAF7F1] text-[#126245]" : status === "DUPLICATE" || status === "WAITING" ? "border-[#E2B964] bg-[#FFF7E5] text-[#7A5210]" : status === "ERROR" ? "border-[#E4A4AC] bg-[#FFF0F1] text-[#A51E2D]" : "border-[#75A3CD] bg-[#EAF3FB] text-[#194E82]"}`}>{status === "STARTING" ? <Loader2 className="h-5 w-5 shrink-0 animate-spin" /> : status === "READ" ? <CheckCircle2 className="h-5 w-5 shrink-0" /> : status === "ERROR" ? <XCircle className="h-5 w-5 shrink-0" /> : <ScanLine className="h-5 w-5 shrink-0" />}<div className="min-w-0 flex-1"><p>{statusMessage}</p>{lastCode && <p className="mt-0.5 break-all font-mono text-[11px] opacity-80">Último: {lastCode}</p>}{liveDiagnostic && status !== "ERROR" && <details className="mt-1"><summary className="cursor-pointer text-[10px] underline">Ver estado da câmera</summary><pre className="mt-1 whitespace-pre-wrap break-all font-mono text-[9px] font-medium leading-3 opacity-75">{liveDiagnostic}</pre></details>}</div></div>}
           </div>
 
           <div className="flex min-h-0 flex-col border-t border-[#DCE6EF] bg-[#F6F8FB] lg:border-l lg:border-t-0">
