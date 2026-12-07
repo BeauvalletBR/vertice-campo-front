@@ -41,7 +41,7 @@ import {
   Trash2, 
   ClipboardCheck 
 } from "lucide-react";
-import { api, fetchPecuaristasAgendamento, fetchAgendamentosPendentes, type ApiRancher, type ApiAgendamento, type ApiUsuario } from "@/services/api";
+import { api, searchPecuaristasAgendamento, type ApiRancher, type ApiAgendamento, type ApiUsuario } from "@/services/api";
 import {
   buildRouteWithFinalAccess,
   calculateStraightLineDistanceKm,
@@ -164,6 +164,101 @@ const emptyForm = (today: string, userName : string): FormData => ({
   checklistFinalStatus: null
 });
 
+const MAX_CAPTURE_FILE_BYTES = 20 * 1024 * 1024;
+
+const canvasToOptimizedDataUrl = (
+  source: HTMLCanvasElement,
+  maxWidth: number,
+  maxHeight: number,
+  quality = 0.8,
+) => {
+  const scale = Math.min(1, maxWidth / source.width, maxHeight / source.height);
+  const width = Math.max(1, Math.round(source.width * scale));
+  const height = Math.max(1, Math.round(source.height * scale));
+  const target = document.createElement("canvas");
+  target.width = width;
+  target.height = height;
+
+  const context = target.getContext("2d");
+  if (!context) throw new Error("Não foi possível processar a imagem.");
+
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, width, height);
+  context.drawImage(source, 0, 0, width, height);
+  const result = target.toDataURL("image/jpeg", quality);
+
+  target.width = 1;
+  target.height = 1;
+  return result;
+};
+
+const optimizeCapturedImage = async (
+  file: File,
+  maxWidth: number,
+  maxHeight: number,
+  quality = 0.78,
+) => {
+  if (!file.type.startsWith("image/")) {
+    throw new Error("Selecione um arquivo de imagem válido.");
+  }
+  if (file.size > MAX_CAPTURE_FILE_BYTES) {
+    throw new Error("A imagem é muito grande. Use uma foto de até 20 MB.");
+  }
+
+  const renderOptimized = (
+    source: CanvasImageSource,
+    sourceWidth: number,
+    sourceHeight: number,
+  ) => {
+    const scale = Math.min(1, maxWidth / sourceWidth, maxHeight / sourceHeight);
+    const width = Math.max(1, Math.round(sourceWidth * scale));
+    const height = Math.max(1, Math.round(sourceHeight * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) throw new Error("Não foi possível processar a imagem.");
+    context.fillStyle = "#ffffff";
+    context.fillRect(0, 0, width, height);
+    context.drawImage(source, 0, 0, width, height);
+
+    const result = canvas.toDataURL("image/jpeg", quality);
+    canvas.width = 1;
+    canvas.height = 1;
+    return result;
+  };
+
+  if (typeof window.createImageBitmap === "function") {
+    let bitmap: ImageBitmap | null = null;
+    try {
+      bitmap = await window.createImageBitmap(file, {
+        resizeWidth: maxWidth,
+        resizeQuality: "high",
+        imageOrientation: "from-image",
+      });
+      return renderOptimized(bitmap, bitmap.width, bitmap.height);
+    } finally {
+      bitmap?.close();
+    }
+  }
+
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const element = new Image();
+      element.onload = () => resolve(element);
+      element.onerror = () => reject(new Error("Não foi possível abrir a imagem."));
+      element.src = objectUrl;
+    });
+    const result = renderOptimized(image, image.naturalWidth, image.naturalHeight);
+    image.src = "";
+    return result;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+};
+
 function RouteMapController({ routePath }: { routePath: [number, number][] }) {
   const map = useMap();
   useEffect(() => {
@@ -236,6 +331,7 @@ export function FieldVisit() {
   const [modalSearchTerm, setModalSearchTerm] = useState("");
 
   const [apiRanchers, setApiRanchers] = useState<ApiRancher[]>([]);
+  const [isLoadingRanchers, setIsLoadingRanchers] = useState(false);
   const [agendamentosPendentes, setAgendamentosPendentes] = useState<ApiAgendamento[]>([]);
   const [usuariosData, setUsuariosData] = useState<ApiUsuario[]>([]);
   const [isLoadingApi, setIsLoadingApi] = useState(false);
@@ -258,9 +354,8 @@ export function FieldVisit() {
     const loadApiData = async () => {
       setIsLoadingApi(true);
       try {
-        const [agendamentosData, ranchersData, usersData] = await Promise.all([
+        const [agendamentosData, usersData] = await Promise.all([
           api.fetchAgendamentosPendentes().catch(() => []),
-          fetchPecuaristasAgendamento().catch(() => []),
           api.getUsuarios().catch(() => [])
         ]);
         
@@ -268,7 +363,6 @@ export function FieldVisit() {
         const pendentes = validAgendamentos.filter(ag => (ag.STATUS_AGENDAMENTO || "").toLowerCase() === 'pendente');
         
         setAgendamentosPendentes(pendentes);
-        setApiRanchers(Array.isArray(ranchersData) ? ranchersData : []);
         setUsuariosData(Array.isArray(usersData) ? usersData : []);
 
         if (pendentes.length > 0) {
@@ -288,6 +382,30 @@ export function FieldVisit() {
     };
     loadApiData();
   }, [today]);
+
+  useEffect(() => {
+    if (!isSearchModalOpen) return;
+
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setIsLoadingRanchers(true);
+      searchPecuaristasAgendamento(modalSearchTerm, 30)
+        .then((ranchersData) => {
+          if (active) setApiRanchers(ranchersData);
+        })
+        .catch(() => {
+          if (active) toast.error("Não foi possível pesquisar os pecuaristas.");
+        })
+        .finally(() => {
+          if (active) setIsLoadingRanchers(false);
+        });
+    }, 250);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [isSearchModalOpen, modalSearchTerm]);
 
   useEffect(() => {
     if (isSignatureFullscreen) {
@@ -389,7 +507,7 @@ export function FieldVisit() {
 
     fetchCityName(fallbackLat, fallbackLng);
     
-    fetch(`https://router.project-osrm.org/route/v1/driving/${EMPRESA_COORDS[1]},${EMPRESA_COORDS[0]};${fallbackLng},${fallbackLat}?overview=full&geometries=geojson`)
+    fetch(`https://router.project-osrm.org/route/v1/driving/${EMPRESA_COORDS[1]},${EMPRESA_COORDS[0]};${fallbackLng},${fallbackLat}?overview=simplified&geometries=geojson`)
       .then(res => res.json())
       .then(data => {
         if (data.routes && data.routes.length > 0) {
@@ -414,7 +532,7 @@ export function FieldVisit() {
           setUserLocation([latitude, longitude]);
           callback();
           fetchCityName(latitude, longitude);
-          fetch(`https://router.project-osrm.org/route/v1/driving/${EMPRESA_COORDS[1]},${EMPRESA_COORDS[0]};${longitude},${latitude}?overview=full&geometries=geojson`)
+          fetch(`https://router.project-osrm.org/route/v1/driving/${EMPRESA_COORDS[1]},${EMPRESA_COORDS[0]};${longitude},${latitude}?overview=simplified&geometries=geojson`)
             .then(res => res.json())
             .then(data => {
               if (data.routes && data.routes.length > 0) {
@@ -549,16 +667,16 @@ export function FieldVisit() {
     }));
   };
 
-  const handleCaptureImagePhoto = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCaptureImagePhoto = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (reader.result) {
-          updateField("imagem", reader.result as string);
-        }
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    try {
+      const optimizedImage = await optimizeCapturedImage(file, 1600, 1600, 0.78);
+      updateField("imagem", optimizedImage);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível processar a foto.");
+    } finally {
+      event.target.value = "";
     }
   };
 
@@ -567,16 +685,16 @@ export function FieldVisit() {
     if (fileInputImageRef.current) fileInputImageRef.current.value = "";
   };
 
-  const handleCaptureSignaturePhoto = (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleCaptureSignaturePhoto = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (reader.result) {
-          updateField("produtorAssinatura", reader.result as string);
-        }
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    try {
+      const optimizedImage = await optimizeCapturedImage(file, 1200, 700, 0.8);
+      updateField("produtorAssinatura", optimizedImage);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível processar a assinatura.");
+    } finally {
+      event.target.value = "";
     }
   };
 
@@ -595,7 +713,7 @@ export function FieldVisit() {
 
   const salvarAssinaturaModal = () => {
     if (sigCanvasFullscreen.current && !sigCanvasFullscreen.current.isEmpty()) {
-      const assinaturaImg = sigCanvasFullscreen.current.getCanvas().toDataURL('image/png');
+      const assinaturaImg = canvasToOptimizedDataUrl(sigCanvasFullscreen.current.getCanvas(), 1000, 450, 0.82);
       updateField("produtorAssinatura", assinaturaImg);
       setIsSignatureFullscreen(false);
     } else {
@@ -654,7 +772,7 @@ export function FieldVisit() {
     let assinaturaPronta = form.produtorAssinatura;
     
     if (sigCanvas.current && !sigCanvas.current.isEmpty() && !assinaturaPronta) {
-       assinaturaPronta = sigCanvas.current.getCanvas().toDataURL('image/png');
+       assinaturaPronta = canvasToOptimizedDataUrl(sigCanvas.current.getCanvas(), 1000, 450, 0.82);
        updateField("produtorAssinatura", assinaturaPronta);
     }
 
@@ -1532,7 +1650,7 @@ export function FieldVisit() {
           </div>
 
           {/* 👇 OCULTA O MAPA COMPLETO CASO SEJA FLUXO AVULSO EM FILA 👇 */}
-          {!(step === "form" && isStandaloneAuditFlow) && (
+          {step !== "idle" && !(step === "form" && isStandaloneAuditFlow) && (
             <div className="order-1 lg:order-2 h-[400px] lg:h-[calc(100vh-6rem)] lg:sticky lg:top-8 w-full rounded-2xl overflow-hidden border-4 border-white shadow-xl z-0 bg-slate-200">
               {typeof window !== "undefined" && (
                 <MapContainer center={EMPRESA_COORDS} zoom={7} style={{ height: "100%", width: "100%", zIndex: 1 }}>
@@ -1570,6 +1688,17 @@ export function FieldVisit() {
                     </p>
                   </div>
                 )}
+            </div>
+          )}
+          {step === "idle" && (
+            <div className="order-1 lg:order-2 min-h-40 lg:min-h-64 w-full rounded-2xl border border-slate-200 bg-gradient-to-br from-slate-50 to-slate-100 shadow-sm flex items-center justify-center p-6 text-center">
+              <div className="max-w-sm">
+                <div className="mx-auto mb-3 w-12 h-12 rounded-full bg-white shadow-sm border border-slate-200 flex items-center justify-center">
+                  <MapPin className="w-6 h-6 text-primary" />
+                </div>
+                <p className="font-black text-slate-800">Mapa preparado para a visita</p>
+                <p className="mt-1 text-sm text-slate-500">A rota e o mapa serão carregados somente ao iniciar uma visita, economizando memória do celular.</p>
+              </div>
             </div>
           )}
         </div>
@@ -1645,7 +1774,14 @@ export function FieldVisit() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {filteredRanchers.length === 0 ? (
+                    {isLoadingRanchers ? (
+                      <TableRow>
+                        <TableCell colSpan={3} className="text-center py-12 text-slate-500 font-bold">
+                          <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-primary" />
+                          Carregando pecuaristas quando necessário...
+                        </TableCell>
+                      </TableRow>
+                    ) : filteredRanchers.length === 0 ? (
                       <TableRow>
                         <TableCell colSpan={3} className="text-center py-10 text-slate-400 font-medium">Nenhum registro encontrado na base.</TableCell>
                       </TableRow>

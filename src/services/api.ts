@@ -377,6 +377,26 @@ export const fetchPecuaristasAgendamento = async (forceRefresh = false): Promise
   }
 };
 
+export const searchPecuaristasAgendamento = async (
+  termo = "",
+  limite = 30,
+): Promise<ApiRancher[]> => {
+  const params = new URLSearchParams({
+    termo: termo.trim(),
+    limite: String(Math.max(1, Math.min(limite, 50))),
+  });
+  const response = await fetch(getBackendUrl(`/pecuaristas/pesquisar?${params.toString()}`), {
+    headers: getAuthHeaders(),
+    cache: "no-store",
+  });
+  checkSessionExpired(response);
+  if (!response.ok) {
+    throw new Error("Não foi possível pesquisar os pecuaristas.");
+  }
+  const data = await response.json();
+  return Array.isArray(data) ? data : [];
+};
+
 export const fetchHistoricoCompras = async (forceRefresh = false): Promise<ApiHistoricoCompra[]> => {
   if (cachedHistorico && cachedHistorico.length > 0 && !forceRefresh) {
     return cachedHistorico;
