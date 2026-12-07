@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Html5Qrcode, Html5QrcodeSupportedFormats } from "html5-qrcode";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { BrowserCodeReader, BrowserMultiFormatReader, type IScannerControls } from "@zxing/browser";
+import { BarcodeFormat, DecodeHintType } from "@zxing/library";
 import { Camera, CheckCircle2, Loader2, ScanLine, Trash2, XCircle } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -33,21 +34,21 @@ const getTechnicalCameraError = (error: unknown, stage: string) => {
 };
 
 const formats = [
-  Html5QrcodeSupportedFormats.CODE_128,
-  Html5QrcodeSupportedFormats.CODE_39,
-  Html5QrcodeSupportedFormats.CODE_93,
-  Html5QrcodeSupportedFormats.EAN_13,
-  Html5QrcodeSupportedFormats.EAN_8,
-  Html5QrcodeSupportedFormats.ITF,
-  Html5QrcodeSupportedFormats.UPC_A,
-  Html5QrcodeSupportedFormats.UPC_E,
-  Html5QrcodeSupportedFormats.CODABAR,
+  BarcodeFormat.CODE_128,
+  BarcodeFormat.CODE_39,
+  BarcodeFormat.CODE_93,
+  BarcodeFormat.EAN_13,
+  BarcodeFormat.EAN_8,
+  BarcodeFormat.ITF,
+  BarcodeFormat.UPC_A,
+  BarcodeFormat.UPC_E,
+  BarcodeFormat.CODABAR,
 ];
 
 export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onComplete }: BarcodeScannerDialogProps) {
-  const reactId = useId();
-  const scannerId = `quality-barcode-${reactId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  const readerRef = useRef<Html5Qrcode | null>(null);
+  const readerRef = useRef<BrowserMultiFormatReader | null>(null);
+  const controlsRef = useRef<IScannerControls | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const collectedRef = useRef<Set<string>>(new Set());
   const lastReadRef = useRef(Date.now());
   const statusTimerRef = useRef<number | null>(null);
@@ -90,18 +91,23 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       window.clearTimeout(videoHealthTimerRef.current);
       videoHealthTimerRef.current = null;
     }
-    const reader = readerRef.current;
+    const controls = controlsRef.current;
+    controlsRef.current = null;
     readerRef.current = null;
-    if (!reader) return;
     try {
-      if (reader.isScanning) await reader.stop();
+      controls?.stop();
     } catch {
       // A câmera pode já ter sido encerrada pelo navegador.
     }
-    try {
-      reader.clear();
-    } catch {
-      // O elemento pode já ter sido removido ao fechar o diálogo.
+    const video = videoRef.current;
+    if (video?.srcObject instanceof MediaStream) {
+      video.srcObject.getTracks().forEach((track) => track.stop());
+    }
+    if (video) {
+      video.pause();
+      video.srcObject = null;
+      video.removeAttribute("src");
+      video.load();
     }
   }, []);
 
@@ -123,9 +129,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       setStatus("ERROR");
       return;
     }
-    // No primeiro uso não pode haver um `await` antes de reader.start(). O Safari
-    // do iPhone pode perder a ativação do toque e nunca abrir a câmera.
-    if (readerRef.current) await stopReader();
+    if (readerRef.current || controlsRef.current) await stopReader();
     setCameraError("");
     setTechnicalError("");
     setLiveDiagnostic("");
@@ -137,33 +141,34 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
     let startFinished = false;
     let startTimedOut = false;
     try {
-      const reader = new Html5Qrcode(scannerId, {
-        formatsToSupport: formats,
-        useBarCodeDetectorIfSupported: false,
-        verbose: false,
+      const hints = new Map();
+      hints.set(DecodeHintType.POSSIBLE_FORMATS, formats);
+      hints.set(DecodeHintType.TRY_HARDER, true);
+      const reader = new BrowserMultiFormatReader(hints, {
+        delayBetweenScanAttempts: 120,
+        delayBetweenScanSuccess: 850,
+        tryPlayVideoTimeout: 8000,
       });
       readerRef.current = reader;
-      const startPromise = reader.start(
-        requestedDeviceId || { facingMode: "environment" },
-        {
-          fps: 10,
-          disableFlip: false,
-          qrbox: (width, height) => ({
-            width: Math.max(180, Math.floor(width * 0.84)),
-            height: Math.max(80, Math.min(150, Math.floor(height * 0.4))),
-          }),
+      const video = videoRef.current;
+      if (!video) throw new DOMException("O elemento de vídeo não está disponível.", "VideoElementMissing");
+
+      const constraints: MediaStreamConstraints = {
+        audio: false,
+        video: requestedDeviceId
+          ? { deviceId: { exact: requestedDeviceId }, width: { ideal: 1280 }, height: { ideal: 720 } }
+          : { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+      };
+      const startPromise = reader.decodeFromConstraints(
+        constraints,
+        video,
+        (result) => {
+          if (result) registerCode(result.getText());
         },
-        (decodedText) => registerCode(decodedText),
-        () => undefined,
       );
-      void startPromise.then(async () => {
+      void startPromise.then((lateControls) => {
         if (!startTimedOut) return;
-        try {
-          if (reader.isScanning) await reader.stop();
-          reader.clear();
-        } catch {
-          // A tentativa atrasada pode já ter sido encerrada pelo navegador.
-        }
+        try { lateControls.stop(); } catch { /* tentativa atrasada já encerrada */ }
       }).catch(() => undefined);
       const timeoutPromise = new Promise<never>((_, reject) => {
         startTimeout = window.setTimeout(() => {
@@ -171,40 +176,27 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
           reject(new DOMException("A solicitação da câmera não respondeu em 18 segundos.", "CameraStartTimeout"));
         }, 18000);
       });
-      await Promise.race([startPromise, timeoutPromise]);
+      const controls = await Promise.race([startPromise, timeoutPromise]);
+      controlsRef.current = controls;
       startFinished = true;
       if (startTimeout) window.clearTimeout(startTimeout);
       setCameraStage("Câmera aberta. Preparando a leitura…");
-      const cameras = await Html5Qrcode.getCameras().catch(() => []);
-      setDevices(cameras.map((camera) => ({ id: camera.id, label: camera.label })));
-      const active = reader.getRunningTrackSettings().deviceId;
+      const cameras = await BrowserCodeReader.listVideoInputDevices().catch(() => []);
+      setDevices(cameras.map((camera) => ({ id: camera.deviceId, label: camera.label })));
+      const track = video.srcObject instanceof MediaStream ? video.srcObject.getVideoTracks()[0] : null;
+      const settings = track?.getSettings();
+      const active = settings?.deviceId;
       if (active) setDeviceId(active);
-      const activeCamera = cameras.find((camera) => camera.id === active);
+      const activeCamera = cameras.find((camera) => camera.deviceId === active);
       const isUltraWide = /ultra|0[,.]5|ultrawide/i.test(activeCamera?.label || "");
       const regularRearCamera = cameras.find((camera) => {
         const label = camera.label || "";
         return /traseira|back|rear|environment/i.test(label)
           && !/ultra|0[,.]5|ultrawide|frontal|front/i.test(label);
       });
-      if (isUltraWide && regularRearCamera && regularRearCamera.id !== active) {
-        setRecommendedDeviceId(regularRearCamera.id);
+      if (isUltraWide && regularRearCamera && regularRearCamera.deviceId !== active) {
+        setRecommendedDeviceId(regularRearCamera.deviceId);
       }
-
-      const scannerElement = document.getElementById(scannerId);
-      const video = scannerElement?.querySelector("video") as HTMLVideoElement | null;
-      if (!video) {
-        throw new DOMException("O leitor iniciou, mas não criou o elemento de vídeo.", "VideoElementMissing");
-      }
-      video.muted = true;
-      video.playsInline = true;
-      video.setAttribute("playsinline", "true");
-      video.setAttribute("webkit-playsinline", "true");
-      // O html5-qrcode já inicia a reprodução internamente. Chamar play() outra
-      // vez no iOS pode abortar o fluxo ativo com "The operation was aborted".
-      // A saúde do vídeo é confirmada abaixo pela resolução e pelos frames.
-
-      const track = video.srcObject instanceof MediaStream ? video.srcObject.getVideoTracks()[0] : null;
-      const settings = track?.getSettings();
       const buildLiveDiagnostic = () => {
         const quality = typeof video.getVideoPlaybackQuality === "function" ? video.getVideoPlaybackQuality() : null;
         return [
@@ -240,7 +232,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       setCameraStage("");
       setStatus("ERROR");
     }
-  }, [registerCode, scannerId, stopReader]);
+  }, [registerCode, stopReader]);
 
   useEffect(() => {
     if (open) {
@@ -309,7 +301,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       <DialogContent className="flex h-[calc(100dvh-1rem)] w-[calc(100%-1rem)] max-w-6xl flex-col overflow-hidden rounded-2xl border-0 p-0 sm:h-[min(820px,calc(100dvh-2rem))]">
         <DialogHeader className="shrink-0 border-b border-[#DCE6EF] px-4 pb-3 pt-4 sm:px-6 sm:pt-5">
           <div className="flex items-start justify-between gap-3 pr-8">
-            <div><DialogTitle className="flex items-center gap-2 text-lg font-black text-[#173D6E] sm:text-xl"><Camera className="h-5 w-5" /> Leitura contínua de caixas</DialogTitle><DialogDescription className="mt-1 text-xs leading-5 text-[#60758A] sm:text-sm">Leia uma etiqueta após a outra. Nada será salvo até você concluir. <span className="whitespace-nowrap font-black text-[#1B58A0]">Leitor diagnóstico v8</span></DialogDescription></div>
+            <div><DialogTitle className="flex items-center gap-2 text-lg font-black text-[#173D6E] sm:text-xl"><Camera className="h-5 w-5" /> Leitura contínua de caixas</DialogTitle><DialogDescription className="mt-1 text-xs leading-5 text-[#60758A] sm:text-sm">Leia uma etiqueta após a outra. Nada será salvo até você concluir. <span className="whitespace-nowrap font-black text-[#1B58A0]">Novo motor ZXing v9</span></DialogDescription></div>
             <div className="shrink-0 rounded-xl bg-[#173D6E] px-3 py-2 text-center text-white"><strong className="block text-xl font-black leading-none">{codes.length}</strong><span className="text-[9px] font-bold uppercase tracking-wider">coletadas</span></div>
           </div>
         </DialogHeader>
@@ -318,7 +310,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
           <div className="flex min-h-[320px] flex-col bg-[#06182C] lg:min-h-0">
             {devices.length > 1 && <div className="shrink-0 border-b border-white/15 bg-[#0C2744] p-3"><label className="mb-1 block text-[9px] font-black uppercase tracking-wider text-white/70">Câmera</label><select value={deviceId} onChange={(event) => void changeCamera(event.target.value)} className="h-10 w-full rounded-lg border border-white/20 bg-[#173D6E] px-3 text-sm font-bold text-white outline-none">{devices.map((device, index) => <option key={device.id} value={device.id}>{device.label || `Câmera ${index + 1}`}</option>)}</select>{recommendedDeviceId && <button type="button" onClick={() => void changeCamera(recommendedDeviceId)} className="mt-2 w-full rounded-lg border border-[#F0C36D] bg-[#FFF4D6] px-3 py-2 text-xs font-black text-[#6E4A08]">Usar câmera traseira padrão em vez da ultra-angular</button>}</div>}
             <div className="relative min-h-0 flex-1 overflow-hidden">
-              <div id={scannerId} className="h-full min-h-[260px] w-full overflow-hidden [&_canvas]:hidden [&_video]:h-full [&_video]:w-full [&_video]:object-cover" />
+              <video ref={videoRef} autoPlay muted playsInline className="h-full min-h-[260px] w-full bg-[#06182C] object-cover" />
               {status === "IDLE" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-[#06182C] p-8 text-center text-white"><Camera className="h-12 w-12 text-[#8FB2D2]" /><div><p className="text-base font-black">Câmera pronta para iniciar</p><p className="mt-1 text-xs font-medium text-white/70">Toque abaixo para ativar a leitura em tempo real.</p></div><Button type="button" onClick={() => void startCamera()} className="h-12 bg-white px-7 font-black text-[#173D6E] hover:bg-[#EAF3FB]"><Camera className="mr-2 h-5 w-5" /> Iniciar câmera</Button></div>}
               {status === "STARTING" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#06182C]/90 px-6 text-center text-white"><Loader2 className="h-10 w-10 animate-spin" /><p className="font-black">Iniciando a câmera…</p><p className="text-xs font-semibold text-white/70">{cameraStage}</p></div>}
               {status === "ERROR" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-[#06182C] p-5 text-center text-sm font-bold leading-6 text-white"><XCircle className="h-10 w-10 shrink-0 text-[#F28D98]" /><p>{cameraError}</p>{technicalError && <details className="w-full max-w-xl rounded-lg border border-white/20 bg-black/20 p-3 text-left"><summary className="cursor-pointer text-xs font-black text-[#BFD9F1]">Ver diagnóstico técnico</summary><pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[10px] font-medium leading-4 text-white/80">{technicalError}</pre><button type="button" onClick={() => void navigator.clipboard?.writeText(technicalError)} className="mt-2 text-xs font-black text-white underline">Copiar diagnóstico</button></details>}<Button type="button" onClick={() => void startCamera()} className="h-11 shrink-0 bg-white font-black text-[#173D6E] hover:bg-[#EAF3FB]"><Camera className="mr-2 h-4 w-4" /> Tentar novamente</Button></div>}
