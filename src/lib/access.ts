@@ -62,7 +62,22 @@ export const APP_ROUTE_ACCESS = {
   },
   qualidade: {
     allowedSystems: ["VERTICEQUALI"],
-    allowedModules: ["BLOQUEIO_PROD"],
+    allowedModules: ["BLOQUEIO_PROD", "TIPOS_BLOQUEIO", "BLOQUEIO_QUAL", "DESBLOQUEIO_QUAL"],
+    requireAllowedModule: true,
+  },
+  qualidadeTipos: {
+    allowedSystems: ["VERTICEQUALI"],
+    allowedModules: ["BLOQUEIO_PROD", "TIPOS_BLOQUEIO"],
+    requireAllowedModule: true,
+  },
+  qualidadeBloqueio: {
+    allowedSystems: ["VERTICEQUALI"],
+    allowedModules: ["BLOQUEIO_PROD", "BLOQUEIO_QUAL"],
+    requireAllowedModule: true,
+  },
+  qualidadeDesbloqueio: {
+    allowedSystems: ["VERTICEQUALI"],
+    allowedModules: ["BLOQUEIO_PROD", "DESBLOQUEIO_QUAL"],
     requireAllowedModule: true,
   },
 } satisfies Record<string, AccessRule>;
@@ -79,7 +94,7 @@ const DESKTOP_DEFAULT_ROUTE_ORDER = [
   "/projecao-pecas",
   "/pedidos-mi",
   "/rendimento/testes",
-  "/qualidade/bloqueio-producao",
+  "/qualidade/bloqueio-qualidade",
 ] as const;
 
 const MOBILE_DEFAULT_ROUTE_ORDER = [
@@ -94,7 +109,7 @@ const MOBILE_DEFAULT_ROUTE_ORDER = [
   "/projecao-pecas",
   "/pedidos-mi",
   "/rendimento/testes",
-  "/qualidade/bloqueio-producao",
+  "/qualidade/bloqueio-qualidade",
 ] as const;
 
 const ACCESS_BY_PATH: Record<string, AccessRule> = {
@@ -114,7 +129,10 @@ const ACCESS_BY_PATH: Record<string, AccessRule> = {
   "/pedidos-mi": APP_ROUTE_ACCESS.pedidosMi,
   "/rendimento/testes": APP_ROUTE_ACCESS.rendimento,
   "/qualidade/bloqueio-producao": APP_ROUTE_ACCESS.qualidade,
-  "/qualidade/desbloqueio-producao": APP_ROUTE_ACCESS.qualidade,
+  "/qualidade/tipos-bloqueio": APP_ROUTE_ACCESS.qualidadeTipos,
+  "/qualidade/bloqueio-qualidade": APP_ROUTE_ACCESS.qualidadeBloqueio,
+  "/qualidade/desbloqueio-qualidade": APP_ROUTE_ACCESS.qualidadeDesbloqueio,
+  "/qualidade/desbloqueio-producao": APP_ROUTE_ACCESS.qualidadeDesbloqueio,
 };
 
 const getUserSystems = (user: User): string[] => {

@@ -38,6 +38,53 @@ interface QualidadeRespostaOperacao {
   caixas_desbloqueadas?: number;
 }
 
+export interface QualidadeTipoBloqueio {
+  SEQTIPOBLOQUEIO: number;
+  DESCRICAO: string;
+  RELACIONADOPRODUCAO: "S" | "N";
+  ATIVO: "S" | "N";
+  TOTAL_UTILIZACOES?: number;
+}
+
+export interface QualidadeValidacaoCaixa {
+  codigo_barra: string;
+  situacao: "NOVA" | "BLOQUEADA" | "DESBLOQUEADA_ANTES" | "NAO_ENCONTRADA";
+  data_registro?: string | null;
+  forma_producao?: number | null;
+  seq_bloqueio?: number | null;
+  tipo_bloqueio?: string | null;
+  data_bloqueio?: string | null;
+  apta?: boolean;
+}
+
+export interface QualidadeBloqueioCabecalho {
+  SEQBLOQUEIO: number;
+  ORIGEM: "P" | "L";
+  DTAINICIO?: string | null;
+  DTAFIM?: string | null;
+  FORMAPROGPRODUCAO?: number | null;
+  MOTIVO: string;
+  NOMEUSUARIO?: string | null;
+  DTAINCLUSAO: string;
+  SEQTIPOBLOQUEIO: number;
+  TIPO_BLOQUEIO: string;
+  CAIXAS_BLOQUEADAS: number;
+}
+
+export interface QualidadeBloqueioCaixaDetalhe {
+  CODBARRAINTERNO: string;
+  STATUS: number;
+  DTAALTERACAO: string;
+  DTAHORAREGISTRO?: string | null;
+  FORMAPROGPRODUCAO?: number | null;
+}
+
+export interface QualidadeBloqueioDetalhe {
+  success: boolean;
+  bloqueio: QualidadeBloqueioCabecalho & { CODUSUARIO?: number | null };
+  caixas: QualidadeBloqueioCaixaDetalhe[];
+}
+
 const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
   const response = await fetch(getBackendUrl(path), {
     ...init,
@@ -60,6 +107,126 @@ const request = async <T>(path: string, init?: RequestInit): Promise<T> => {
 };
 
 export const qualidadeApi = {
+  listarTipos: (incluirInativos = false) =>
+    request<{ success: boolean; tipos: QualidadeTipoBloqueio[] }>(
+      `/qualidade/tipos-bloqueio?incluir_inativos=${incluirInativos ? "true" : "false"}`,
+    ),
+
+  salvarTipo: (payload: {
+    seq?: number;
+    descricao: string;
+    relacionadoProducao: boolean;
+    ativo: boolean;
+  }) =>
+    request<{ success: boolean; message?: string; seq_tipo_bloqueio?: number }>(
+      payload.seq ? `/qualidade/tipos-bloqueio/${payload.seq}` : "/qualidade/tipos-bloqueio",
+      {
+        method: payload.seq ? "PUT" : "POST",
+        body: JSON.stringify({
+          descricao: payload.descricao,
+          relacionado_producao: payload.relacionadoProducao,
+          ativo: payload.ativo,
+        }),
+      },
+    ),
+
+  buscarPeriodoV2: (payload: {
+    seqTipo: number;
+    dataInicial: string;
+    dataFinal: string;
+    formaProducao?: number | null;
+  }) =>
+    request<{
+      success: boolean;
+      tipo: QualidadeTipoBloqueio;
+      forma_producao?: number | null;
+      total_caixas: number;
+      novas: number;
+      desbloqueadas_antes: number;
+      ja_bloqueadas: number;
+    }>("/qualidade/bloqueios/buscar", {
+      method: "POST",
+      body: JSON.stringify({
+        seq_tipo_bloqueio: payload.seqTipo,
+        data_inicial: payload.dataInicial,
+        data_final: payload.dataFinal,
+        forma_producao: payload.formaProducao ?? null,
+      }),
+    }),
+
+  validarCaixaBloqueio: (codigoBarra: string) =>
+    request<QualidadeValidacaoCaixa>("/qualidade/bloqueios/validar-caixa", {
+      method: "POST",
+      body: JSON.stringify({ codigo_barra: codigoBarra }),
+    }),
+
+  criarBloqueioV2: (payload: {
+    seqTipo: number;
+    origem: "P" | "L";
+    motivo: string;
+    dataInicial?: string | null;
+    dataFinal?: string | null;
+    formaProducao?: number | null;
+    codigosBarra?: string[];
+    incluirDesbloqueadas?: boolean;
+  }) =>
+    request<{
+      success: boolean;
+      message: string;
+      seq_bloqueio: number;
+      bloqueadas: number;
+      ignoradas: number;
+      erros: Array<{ codigo_barra: string; erro: string }>;
+    }>("/qualidade/bloqueios", {
+      method: "POST",
+      body: JSON.stringify({
+        seq_tipo_bloqueio: payload.seqTipo,
+        origem: payload.origem,
+        motivo: payload.motivo,
+        data_inicial: payload.dataInicial ?? null,
+        data_final: payload.dataFinal ?? null,
+        forma_producao: payload.formaProducao ?? null,
+        codigos_barra: payload.codigosBarra || [],
+        incluir_desbloqueadas: payload.incluirDesbloqueadas || false,
+      }),
+    }),
+
+  listarBloqueiosV2: () =>
+    request<{ success: boolean; bloqueios: QualidadeBloqueioCabecalho[] }>(
+      "/qualidade/desbloqueios",
+    ),
+
+  detalharBloqueioV2: (seqBloqueio: number) =>
+    request<QualidadeBloqueioDetalhe>(
+      `/qualidade/desbloqueios/${seqBloqueio}/detalhes`,
+    ),
+
+  validarCaixaDesbloqueio: (codigoBarra: string) =>
+    request<QualidadeValidacaoCaixa>("/qualidade/desbloqueios/validar-caixa", {
+      method: "POST",
+      body: JSON.stringify({ codigo_barra: codigoBarra }),
+    }),
+
+  desbloquearV2: (payload: {
+    motivo: string;
+    seqBloqueios?: number[];
+    codigosBarra?: string[];
+  }) =>
+    request<{
+      success: boolean;
+      message: string;
+      desbloqueadas: number;
+      ignoradas: number;
+      erros: Array<{ codigo_barra: string; erro: string }>;
+    }>("/qualidade/desbloqueios", {
+      method: "POST",
+      body: JSON.stringify({
+        motivo: payload.motivo,
+        seq_bloqueios: payload.seqBloqueios || [],
+        codigos_barra: payload.codigosBarra || [],
+      }),
+    }),
+
   buscarCaixas: (dataInicial: string, dataFinal: string, formaProducao: QualidadeFormaProducao) =>
     request<QualidadeBuscaResultado>("/qualidade/bloqueio-producao/buscar", {
       method: "POST",

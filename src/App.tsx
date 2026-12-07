@@ -61,6 +61,11 @@ import {
   BloqueioProducao,
   DesbloqueioProducao,
 } from "./pages/QualidadeProducao";
+import {
+  BloqueioQualidade,
+  DesbloqueioQualidade,
+  TiposBloqueioQualidade,
+} from "./pages/QualidadeQualidade";
 
 const queryClient = new QueryClient();
 
@@ -225,12 +230,21 @@ function ProtectedLayout() {
               <Route element={<ProtectedRoute {...APP_ROUTE_ACCESS.qualidade} />}>
                 <Route
                   path="/qualidade"
-                  element={<Navigate to="/qualidade/bloqueio-producao" replace />}
+                  element={<Navigate to="/qualidade/bloqueio-qualidade" replace />}
                 />
+              </Route>
+              <Route element={<ProtectedRoute {...APP_ROUTE_ACCESS.qualidadeTipos} />}>
+                <Route path="/qualidade/tipos-bloqueio" element={<TiposBloqueioQualidade />} />
+              </Route>
+              <Route element={<ProtectedRoute {...APP_ROUTE_ACCESS.qualidadeBloqueio} />}>
+                <Route path="/qualidade/bloqueio-qualidade" element={<BloqueioQualidade />} />
                 <Route
                   path="/qualidade/bloqueio-producao"
                   element={<BloqueioProducao />}
                 />
+              </Route>
+              <Route element={<ProtectedRoute {...APP_ROUTE_ACCESS.qualidadeDesbloqueio} />}>
+                <Route path="/qualidade/desbloqueio-qualidade" element={<DesbloqueioQualidade />} />
                 <Route
                   path="/qualidade/desbloqueio-producao"
                   element={<DesbloqueioProducao />}

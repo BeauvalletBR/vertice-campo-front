@@ -5,17 +5,38 @@ import { Camera, CheckCircle2, Loader2, Minus, Plus, ScanLine, Trash2, XCircle }
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { qualidadeApi } from "@/services/qualidade";
 
 interface BarcodeScannerDialogProps {
   open: boolean;
   saving?: boolean;
   onOpenChange: (open: boolean) => void;
   onComplete: (values: string[]) => Promise<boolean>;
+  onValidateCode?: (value: string) => Promise<{ accepted: boolean; message?: string }>;
 }
 
 type ScannerStatus = "IDLE" | "STARTING" | "SEARCHING" | "READ" | "DUPLICATE" | "INVALID" | "WAITING" | "ERROR";
 type CameraOption = { id: string; label: string };
 type ZoomCapability = { min: number; max: number; step?: number };
+
+const chooseBestCamera = (cameras: MediaDeviceInfo[]) => {
+  const ranked = cameras
+    .filter((camera) => Boolean(camera.label?.trim()))
+    .map((camera, index) => {
+      const label = (camera.label || "").toLowerCase();
+      let score = -index;
+      if (/traseira|back|rear|environment/.test(label)) score += 100;
+      if (/frontal|front|user/.test(label)) score -= 200;
+      if (/grande-angular|wide angle|wide-angle/.test(label)) score += 30;
+      if (/ultra|0[,.]5|ultrawide|ultra-wide/.test(label)) score -= 90;
+      if (/dupla|dual/.test(label)) score -= 55;
+      if (/tele|macro|depth|profundidade/.test(label)) score -= 45;
+      if (/^câmera grande-angular traseira$|^back camera$|camera2 0.*back/.test(label)) score += 60;
+      return { camera, score };
+    })
+    .sort((a, b) => b.score - a.score);
+  return ranked[0] && ranked[0].score > 0 ? ranked[0].camera : undefined;
+};
 
 const getTechnicalCameraError = (error: unknown, stage: string) => {
   const candidate = error as { name?: unknown; message?: unknown; constraint?: unknown } | null;
@@ -38,14 +59,16 @@ const formats = [
   BarcodeFormat.CODE_128,
 ];
 
-export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onComplete }: BarcodeScannerDialogProps) {
+export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onComplete, onValidateCode }: BarcodeScannerDialogProps) {
   const readerRef = useRef<BrowserMultiFormatReader | null>(null);
   const controlsRef = useRef<IScannerControls | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const videoTrackRef = useRef<MediaStreamTrack | null>(null);
+  const autoCameraSwitchRef = useRef(false);
   const collectedRef = useRef<Set<string>>(new Set());
   const lastReadRef = useRef(Date.now());
   const statusTimerRef = useRef<number | null>(null);
+  const validatingRef = useRef(false);
   const videoHealthTimerRef = useRef<number | null>(null);
   const [codes, setCodes] = useState<string[]>([]);
   const [status, setStatus] = useState<ScannerStatus>("IDLE");
@@ -59,6 +82,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
   const [liveDiagnostic, setLiveDiagnostic] = useState("");
   const [zoomCapability, setZoomCapability] = useState<ZoomCapability | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [rejectedMessage, setRejectedMessage] = useState("");
 
   const scheduleSearching = useCallback(() => {
     if (statusTimerRef.current) window.clearTimeout(statusTimerRef.current);
@@ -83,12 +107,53 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       scheduleSearching();
       return;
     }
-    collectedRef.current.add(value);
-    setCodes((current) => [value, ...current]);
-    setStatus("READ");
-    if (navigator.vibrate) navigator.vibrate(80);
-    scheduleSearching();
-  }, [scheduleSearching]);
+    const accept = () => {
+      collectedRef.current.add(value);
+      setCodes((current) => [value, ...current]);
+      setRejectedMessage("");
+      setStatus("READ");
+      if (navigator.vibrate) navigator.vibrate(80);
+      scheduleSearching();
+    };
+    const automaticValidator = window.location.pathname.endsWith("/qualidade/bloqueio-qualidade")
+      ? async (code: string) => {
+          const item = await qualidadeApi.validarCaixaBloqueio(code);
+          if (item.situacao === "NAO_ENCONTRADA") return { accepted: false, message: `A caixa ${code} não está disponível no estoque.` };
+          if (item.situacao === "BLOQUEADA") return { accepted: false, message: `A caixa ${code} já está no bloqueio nº ${item.seq_bloqueio}.` };
+          return { accepted: true };
+        }
+      : window.location.pathname.endsWith("/qualidade/desbloqueio-qualidade")
+        ? async (code: string) => {
+            const item = await qualidadeApi.validarCaixaDesbloqueio(code);
+            return item.apta
+              ? { accepted: true }
+              : { accepted: false, message: `A caixa ${code} não está bloqueada.` };
+          }
+        : undefined;
+    const validator = onValidateCode || automaticValidator;
+    if (!validator) {
+      accept();
+      return;
+    }
+    if (validatingRef.current) return;
+    validatingRef.current = true;
+    void validator(value)
+      .then((result) => {
+        if (result.accepted) accept();
+        else {
+          setRejectedMessage(result.message || "Esta caixa não está apta para a operação.");
+          setStatus("INVALID");
+          if (navigator.vibrate) navigator.vibrate([100, 60, 100]);
+          scheduleSearching();
+        }
+      })
+      .catch((error) => {
+        setRejectedMessage(error instanceof Error ? error.message : "Não foi possível validar esta caixa.");
+        setStatus("INVALID");
+        scheduleSearching();
+      })
+      .finally(() => { validatingRef.current = false; });
+  }, [onValidateCode, scheduleSearching]);
 
   const stopReader = useCallback(async () => {
     if (videoHealthTimerRef.current) {
@@ -212,14 +277,9 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       const active = settings?.deviceId;
       if (active) setDeviceId(active);
       const activeCamera = cameras.find((camera) => camera.deviceId === active);
-      const isSpecialRearCamera = /ultra|0[,.]5|ultrawide|dupla|dual/i.test(activeCamera?.label || "");
-      const regularRearCamera = cameras.find((camera) => {
-        const label = camera.label || "";
-        return /traseira|back|rear|environment/i.test(label)
-          && !/ultra|0[,.]5|ultrawide|dupla|dual|frontal|front/i.test(label);
-      });
-      if (isSpecialRearCamera && regularRearCamera && regularRearCamera.deviceId !== active) {
-        setRecommendedDeviceId(regularRearCamera.deviceId);
+      const bestCamera = chooseBestCamera(cameras);
+      if (!requestedDeviceId && bestCamera && bestCamera.deviceId !== active) {
+        setRecommendedDeviceId(bestCamera.deviceId);
       }
       const buildLiveDiagnostic = () => {
         const quality = typeof video.getVideoPlaybackQuality === "function" ? video.getVideoPlaybackQuality() : null;
@@ -259,7 +319,16 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
   }, [registerCode, stopReader]);
 
   useEffect(() => {
+    if (!open || !recommendedDeviceId || autoCameraSwitchRef.current) return;
+    autoCameraSwitchRef.current = true;
+    window.localStorage.setItem("quality-preferred-camera", recommendedDeviceId);
+    const timer = window.setTimeout(() => void startCamera(recommendedDeviceId), 150);
+    return () => window.clearTimeout(timer);
+  }, [open, recommendedDeviceId, startCamera]);
+
+  useEffect(() => {
     if (open) {
+      autoCameraSwitchRef.current = false;
       collectedRef.current = new Set();
       setCodes([]);
       setLastCode("");
@@ -272,6 +341,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       setLiveDiagnostic("");
       setZoomCapability(null);
       setZoom(1);
+      setRejectedMessage("");
       setStatus("IDLE");
       return;
     }
@@ -337,7 +407,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
     : status === "SEARCHING" ? "Pronto. Aponte para o próximo código."
       : status === "READ" ? "Código lido e adicionado à lista."
         : status === "DUPLICATE" ? `O código ${lastCode} já está na lista e não foi adicionado novamente.`
-      : status === "INVALID" ? "Código ignorado: aceite somente números, com no máximo 14 dígitos."
+      : status === "INVALID" ? (rejectedMessage || "Código ignorado: aceite somente números, com no máximo 14 dígitos.")
           : status === "WAITING" ? "Ainda não consegui ler. Afaste para 15–25 cm, mantenha nítido e evite reflexos."
             : cameraError;
 

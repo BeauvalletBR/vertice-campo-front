@@ -89,9 +89,10 @@ export const canAccessAuthenticatedRoute = (
   if (pathname === "/rendimento" || pathname.startsWith("/rendimento/")) {
     return hasAccessToRule(user, APP_ROUTE_ACCESS.rendimento);
   }
-  if (pathname === "/qualidade" || pathname.startsWith("/qualidade/")) {
-    return hasAccessToRule(user, APP_ROUTE_ACCESS.qualidade);
-  }
+  if (pathname === "/qualidade/tipos-bloqueio") return hasAccessToRule(user, APP_ROUTE_ACCESS.qualidadeTipos);
+  if (pathname === "/qualidade/bloqueio-qualidade" || pathname === "/qualidade/bloqueio-producao") return hasAccessToRule(user, APP_ROUTE_ACCESS.qualidadeBloqueio);
+  if (pathname === "/qualidade/desbloqueio-qualidade" || pathname === "/qualidade/desbloqueio-producao") return hasAccessToRule(user, APP_ROUTE_ACCESS.qualidadeDesbloqueio);
+  if (pathname === "/qualidade") return hasAccessToRule(user, APP_ROUTE_ACCESS.qualidade);
 
   return false;
 };
