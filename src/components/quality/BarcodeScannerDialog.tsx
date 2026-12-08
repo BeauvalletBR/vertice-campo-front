@@ -19,7 +19,9 @@ type ScannerStatus = "IDLE" | "STARTING" | "SEARCHING" | "READ" | "DUPLICATE" | 
 type CameraOption = { id: string; label: string };
 type ZoomCapability = { min: number; max: number; step?: number };
 
-const chooseBestCamera = (cameras: MediaDeviceInfo[]) => {
+const isIPhoneDevice = () => /iPhone|iPod/i.test(navigator.userAgent);
+
+const chooseBestCamera = (cameras: MediaDeviceInfo[], preferUltraWide = false) => {
   const ranked = cameras
     .filter((camera) => Boolean(camera.label?.trim()))
     .map((camera, index) => {
@@ -28,7 +30,7 @@ const chooseBestCamera = (cameras: MediaDeviceInfo[]) => {
       if (/traseira|back|rear|environment/.test(label)) score += 100;
       if (/frontal|front|user/.test(label)) score -= 200;
       if (/grande-angular|wide angle|wide-angle/.test(label)) score += 30;
-      if (/ultra|0[,.]5|ultrawide|ultra-wide/.test(label)) score -= 90;
+      if (/ultra|0[,.]5|ultrawide|ultra-wide/.test(label)) score += preferUltraWide ? 220 : -90;
       if (/dupla|dual/.test(label)) score -= 55;
       if (/tele|macro|depth|profundidade/.test(label)) score -= 45;
       if (/^câmera grande-angular traseira$|^back camera$|camera2 0.*back/.test(label)) score += 60;
@@ -72,6 +74,10 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
   const statusTimerRef = useRef<number | null>(null);
   const validatingRef = useRef(false);
   const videoHealthTimerRef = useRef<number | null>(null);
+  const supplementalScanTimerRef = useRef<number | null>(null);
+  const supplementalScanBusyRef = useRef(false);
+  const supplementalCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastAcceptedRef = useRef<{ value: string; at: number }>({ value: "", at: 0 });
   const [codes, setCodes] = useState<string[]>([]);
   const [status, setStatus] = useState<ScannerStatus>("IDLE");
   const [lastCode, setLastCode] = useState("");
@@ -97,6 +103,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
     const now = Date.now();
     lastReadRef.current = now;
     setLastCode(value);
+    if (value === lastAcceptedRef.current.value && now - lastAcceptedRef.current.at < 1800) return;
     if (!/^\d{1,14}$/.test(value)) {
       setStatus("INVALID");
       if (navigator.vibrate) navigator.vibrate([100, 60, 100]);
@@ -110,6 +117,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       return;
     }
     const accept = () => {
+      lastAcceptedRef.current = { value, at: Date.now() };
       collectedRef.current.add(value);
       setCodes((current) => [value, ...current]);
       setRejectedMessage("");
@@ -158,6 +166,11 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
   }, [onValidateCode, scheduleSearching]);
 
   const stopReader = useCallback(async () => {
+    if (supplementalScanTimerRef.current) {
+      window.clearInterval(supplementalScanTimerRef.current);
+      supplementalScanTimerRef.current = null;
+    }
+    supplementalScanBusyRef.current = false;
     if (videoHealthTimerRef.current) {
       window.clearTimeout(videoHealthTimerRef.current);
       videoHealthTimerRef.current = null;
@@ -218,10 +231,11 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       hints.set(DecodeHintType.POSSIBLE_FORMATS, formats);
       hints.set(DecodeHintType.TRY_HARDER, true);
       const reader = new BrowserMultiFormatReader(hints, {
-        delayBetweenScanAttempts: 80,
-        delayBetweenScanSuccess: 850,
+        delayBetweenScanAttempts: 45,
+        delayBetweenScanSuccess: 650,
         tryPlayVideoTimeout: 8000,
       });
+      const supplementalReader = new BrowserMultiFormatReader(hints);
       readerRef.current = reader;
       const video = videoRef.current;
       if (!video) throw new DOMException("O elemento de vídeo não está disponível.", "VideoElementMissing");
@@ -279,7 +293,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       const active = settings?.deviceId;
       if (active) setDeviceId(active);
       const activeCamera = cameras.find((camera) => camera.deviceId === active);
-      const bestCamera = chooseBestCamera(cameras);
+      const bestCamera = chooseBestCamera(cameras, isIPhoneDevice());
       const activeIsUltraWide = /ultra|0[,.]5|ultrawide|ultra-wide/i.test(activeCamera?.label || "");
       if (bestCamera && bestCamera.deviceId !== active && (!requestedDeviceId || activeIsUltraWide)) {
         setRecommendedDeviceId(bestCamera.deviceId);
@@ -296,6 +310,49 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       };
       setLiveDiagnostic(buildLiveDiagnostic());
       setStatus("SEARCHING");
+
+      const supplementalCanvas = supplementalCanvasRef.current || document.createElement("canvas");
+      supplementalCanvasRef.current = supplementalCanvas;
+      supplementalScanTimerRef.current = window.setInterval(() => {
+        if (
+          supplementalScanBusyRef.current
+          || validatingRef.current
+          || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA
+          || !video.videoWidth
+          || !video.videoHeight
+        ) return;
+        supplementalScanBusyRef.current = true;
+        try {
+          // Segunda tentativa em uma região central ampla. Ela ajuda quando o
+          // leitor contínuo não encontra o código nas primeiras varreduras,
+          // sem exigir alinhamento exato com a linha vermelha.
+          const sourceX = Math.round(video.videoWidth * 0.02);
+          const sourceY = Math.round(video.videoHeight * 0.28);
+          const sourceWidth = Math.round(video.videoWidth * 0.96);
+          const sourceHeight = Math.round(video.videoHeight * 0.44);
+          supplementalCanvas.width = Math.min(1600, sourceWidth);
+          supplementalCanvas.height = Math.max(260, Math.round(supplementalCanvas.width * (sourceHeight / sourceWidth)));
+          const context = supplementalCanvas.getContext("2d", { alpha: false });
+          if (!context) return;
+          context.drawImage(
+            video,
+            sourceX,
+            sourceY,
+            sourceWidth,
+            sourceHeight,
+            0,
+            0,
+            supplementalCanvas.width,
+            supplementalCanvas.height,
+          );
+          const result = supplementalReader.decodeFromCanvas(supplementalCanvas);
+          if (result) registerCode(result.getText());
+        } catch {
+          // Continua usando a leitura em tempo real do vídeo.
+        } finally {
+          supplementalScanBusyRef.current = false;
+        }
+      }, 320);
 
       videoHealthTimerRef.current = window.setTimeout(() => {
         const hasDimensions = video.videoWidth > 0 && video.videoHeight > 0;
@@ -333,6 +390,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
     if (open) {
       autoCameraSwitchRef.current = false;
       collectedRef.current = new Set();
+      lastAcceptedRef.current = { value: "", at: 0 };
       setCodes([]);
       setLastCode("");
       setCameraError("");
@@ -427,14 +485,36 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
 
         <div className="grid min-h-0 flex-1 grid-rows-[minmax(220px,38dvh)_minmax(0,1fr)] lg:grid-cols-[minmax(0,1.45fr)_minmax(310px,.75fr)] lg:grid-rows-1">
           <div className="flex min-h-0 flex-col bg-[#06182C]">
-            {devices.length > 1 && <div className="shrink-0 border-b border-white/15 bg-[#0C2744] p-3"><label className="mb-1 block text-[9px] font-black uppercase tracking-wider text-white/70">Câmera</label><select value={deviceId} onChange={(event) => void changeCamera(event.target.value)} className="h-10 w-full rounded-lg border border-white/20 bg-[#173D6E] px-3 text-sm font-bold text-white outline-none">{devices.map((device, index) => <option key={device.id} value={device.id}>{device.label || `Câmera ${index + 1}`}</option>)}</select>{recommendedDeviceId && <button type="button" onClick={() => void changeCamera(recommendedDeviceId)} className="mt-2 w-full rounded-lg border border-[#F0C36D] bg-[#FFF4D6] px-3 py-2 text-xs font-black text-[#6E4A08]">Usar câmera traseira padrão — melhor foco</button>}</div>}
+            {(devices.length > 1 || zoomCapability) && (
+              <div className="shrink-0 border-b border-white/15 bg-[#0C2744] p-3">
+                <div className="mb-1 flex items-center justify-between gap-3">
+                  <label className="block text-[9px] font-black uppercase tracking-wider text-white/70">Câmera</label>
+                  {zoomCapability && (
+                    <div className="flex items-center gap-1 rounded-lg border border-white/20 bg-[#06182C] p-0.5 text-white">
+                      <button type="button" onClick={() => void changeZoom(-1)} disabled={zoom <= zoomCapability.min} className="flex h-7 w-7 items-center justify-center rounded-md disabled:opacity-35" aria-label="Diminuir zoom"><Minus className="h-3.5 w-3.5" /></button>
+                      <span className="min-w-9 text-center text-[10px] font-black">{zoom.toFixed(1)}×</span>
+                      <button type="button" onClick={() => void changeZoom(1)} disabled={zoom >= zoomCapability.max} className="flex h-7 w-7 items-center justify-center rounded-md disabled:opacity-35" aria-label="Aumentar zoom"><Plus className="h-3.5 w-3.5" /></button>
+                    </div>
+                  )}
+                </div>
+                {devices.length > 1 && (
+                  <select value={deviceId} onChange={(event) => void changeCamera(event.target.value)} className="h-10 w-full rounded-lg border border-white/20 bg-[#173D6E] px-3 text-sm font-bold text-white outline-none">
+                    {devices.map((device, index) => <option key={device.id} value={device.id}>{device.label || `Câmera ${index + 1}`}</option>)}
+                  </select>
+                )}
+                {recommendedDeviceId && (
+                  <button type="button" onClick={() => void changeCamera(recommendedDeviceId)} className="mt-2 w-full rounded-lg border border-[#F0C36D] bg-[#FFF4D6] px-3 py-2 text-xs font-black text-[#6E4A08]">
+                    {isIPhoneDevice() ? "Usar câmera ultra-angular traseira — padrão no iPhone" : "Usar câmera traseira padrão — melhor foco"}
+                  </button>
+                )}
+              </div>
+            )}
             <div className="relative min-h-0 flex-1 overflow-hidden">
               <video ref={videoRef} autoPlay muted playsInline className="h-full min-h-0 w-full bg-[#06182C] object-cover" />
               {status === "IDLE" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-[#06182C] p-8 text-center text-white"><Camera className="h-12 w-12 text-[#8FB2D2]" /><div><p className="text-base font-black">Câmera pronta para iniciar</p><p className="mt-1 text-xs font-medium text-white/70">Toque abaixo para ativar a leitura em tempo real.</p></div><Button type="button" onClick={() => void startCamera()} className="h-12 bg-white px-7 font-black text-[#173D6E] hover:bg-[#EAF3FB]"><Camera className="mr-2 h-5 w-5" /> Iniciar câmera</Button></div>}
               {status === "STARTING" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#06182C]/90 px-6 text-center text-white"><Loader2 className="h-10 w-10 animate-spin" /><p className="font-black">Iniciando a câmera…</p><p className="text-xs font-semibold text-white/70">{cameraStage}</p></div>}
               {status === "ERROR" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-[#06182C] p-5 text-center text-sm font-bold leading-6 text-white"><XCircle className="h-10 w-10 shrink-0 text-[#F28D98]" /><p>{cameraError}</p>{technicalError && <details className="w-full max-w-xl rounded-lg border border-white/20 bg-black/20 p-3 text-left"><summary className="cursor-pointer text-xs font-black text-[#BFD9F1]">Ver diagnóstico técnico</summary><pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[10px] font-medium leading-4 text-white/80">{technicalError}</pre><button type="button" onClick={() => void navigator.clipboard?.writeText(technicalError)} className="mt-2 text-xs font-black text-white underline">Copiar diagnóstico</button></details>}<Button type="button" onClick={() => void startCamera()} className="h-11 shrink-0 bg-white font-black text-[#173D6E] hover:bg-[#EAF3FB]"><Camera className="mr-2 h-4 w-4" /> Tentar novamente</Button></div>}
               {(status === "SEARCHING" || status === "READ" || status === "DUPLICATE" || status === "WAITING") && <div className="pointer-events-none absolute inset-x-[8%] top-1/2 h-14 -translate-y-1/2"><div className="absolute inset-x-0 top-1/2 h-0.5 bg-[#E30613] shadow-[0_0_10px_#E30613]" /></div>}
-              {zoomCapability && (status === "SEARCHING" || status === "READ" || status === "DUPLICATE" || status === "WAITING") && <div className="absolute right-3 top-3 flex items-center gap-1 rounded-xl border border-white/25 bg-[#06182C]/80 p-1 text-white shadow-lg backdrop-blur"><button type="button" onClick={() => void changeZoom(-1)} disabled={zoom <= zoomCapability.min} className="flex h-9 w-9 items-center justify-center rounded-lg disabled:opacity-35" aria-label="Diminuir zoom"><Minus className="h-4 w-4" /></button><span className="min-w-10 text-center text-xs font-black">{zoom.toFixed(1)}×</span><button type="button" onClick={() => void changeZoom(1)} disabled={zoom >= zoomCapability.max} className="flex h-9 w-9 items-center justify-center rounded-lg disabled:opacity-35" aria-label="Aumentar zoom"><Plus className="h-4 w-4" /></button></div>}
             </div>
             {status !== "IDLE" && <div className={`m-2 flex shrink-0 items-start gap-2 rounded-lg border px-3 py-2 text-[11px] font-bold sm:text-xs ${status === "READ" ? "border-[#5CB890] bg-[#EAF7F1] text-[#126245]" : status === "INVALID" || status === "ERROR" ? "border-[#E4A4AC] bg-[#FFF0F1] text-[#A51E2D]" : status === "DUPLICATE" || status === "WAITING" ? "border-[#E2B964] bg-[#FFF7E5] text-[#7A5210]" : "border-[#75A3CD] bg-[#EAF3FB] text-[#194E82]"}`}>{status === "STARTING" ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : status === "READ" ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : status === "INVALID" || status === "ERROR" ? <XCircle className="h-4 w-4 shrink-0" /> : <ScanLine className="h-4 w-4 shrink-0" />}<div className="min-w-0 flex-1"><p>{statusMessage}</p>{lastCode && <p className="mt-0.5 break-all font-mono text-[10px] opacity-80">Último: {lastCode}</p>}{liveDiagnostic && status !== "ERROR" && <details className="mt-1"><summary className="cursor-pointer text-[9px] underline">Diagnóstico</summary><pre className="mt-1 whitespace-pre-wrap break-all font-mono text-[9px] font-medium leading-3 opacity-75">{liveDiagnostic}</pre></details>}</div></div>}
           </div>
