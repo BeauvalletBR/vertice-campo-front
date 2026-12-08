@@ -483,7 +483,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
           </div>
         </DialogHeader>
 
-        <div className="grid min-h-0 flex-1 grid-rows-[minmax(220px,38dvh)_minmax(0,1fr)] lg:grid-cols-[minmax(0,1.45fr)_minmax(310px,.75fr)] lg:grid-rows-1">
+        <div className="grid min-h-0 flex-1 grid-rows-[minmax(380px,58dvh)_minmax(120px,1fr)] lg:grid-cols-[minmax(0,1.45fr)_minmax(310px,.75fr)] lg:grid-rows-1">
           <div className="flex min-h-0 flex-col bg-[#06182C]">
             {(devices.length > 1 || zoomCapability) && (
               <div className="shrink-0 border-b border-white/15 bg-[#0C2744] p-3">
