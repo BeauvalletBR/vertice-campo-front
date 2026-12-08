@@ -57,6 +57,8 @@ const getTechnicalCameraError = (error: unknown, stage: string) => {
 
 const formats = [
   BarcodeFormat.CODE_128,
+  BarcodeFormat.ITF,
+  BarcodeFormat.CODE_39,
 ];
 
 export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onComplete, onValidateCode }: BarcodeScannerDialogProps) {
@@ -70,6 +72,10 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
   const statusTimerRef = useRef<number | null>(null);
   const validatingRef = useRef(false);
   const videoHealthTimerRef = useRef<number | null>(null);
+  const cropScanTimerRef = useRef<number | null>(null);
+  const cropScanBusyRef = useRef(false);
+  const cropCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastCandidateRef = useRef<{ value: string; at: number }>({ value: "", at: 0 });
   const [codes, setCodes] = useState<string[]>([]);
   const [status, setStatus] = useState<ScannerStatus>("IDLE");
   const [lastCode, setLastCode] = useState("");
@@ -156,6 +162,11 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
   }, [onValidateCode, scheduleSearching]);
 
   const stopReader = useCallback(async () => {
+    if (cropScanTimerRef.current) {
+      window.clearInterval(cropScanTimerRef.current);
+      cropScanTimerRef.current = null;
+    }
+    cropScanBusyRef.current = false;
     if (videoHealthTimerRef.current) {
       window.clearTimeout(videoHealthTimerRef.current);
       videoHealthTimerRef.current = null;
@@ -220,6 +231,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
         delayBetweenScanSuccess: 850,
         tryPlayVideoTimeout: 8000,
       });
+      const cropReader = new BrowserMultiFormatReader(hints);
       readerRef.current = reader;
       const video = videoRef.current;
       if (!video) throw new DOMException("O elemento de vídeo não está disponível.", "VideoElementMissing");
@@ -233,9 +245,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       const startPromise = reader.decodeFromConstraints(
         constraints,
         video,
-        (result) => {
-          if (result) registerCode(result.getText());
-        },
+        () => undefined,
       );
       void startPromise.then((lateControls) => {
         if (!startTimedOut) return;
@@ -294,6 +304,38 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       setLiveDiagnostic(buildLiveDiagnostic());
       setStatus("SEARCHING");
 
+      const cropCanvas = cropCanvasRef.current || document.createElement("canvas");
+      cropCanvasRef.current = cropCanvas;
+      cropScanTimerRef.current = window.setInterval(() => {
+        if (cropScanBusyRef.current || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA || !video.videoWidth || !video.videoHeight) return;
+        cropScanBusyRef.current = true;
+        try {
+          // Analisa somente a faixa central indicada na tela. Isso evita capturar
+          // códigos vizinhos da mesma etiqueta e ignora os números impressos.
+          const sourceX = Math.round(video.videoWidth * 0.08);
+          const sourceY = Math.round(video.videoHeight * 0.43);
+          const sourceWidth = Math.round(video.videoWidth * 0.84);
+          const sourceHeight = Math.round(video.videoHeight * 0.14);
+          cropCanvas.width = Math.min(1400, sourceWidth);
+          cropCanvas.height = Math.max(110, Math.round(cropCanvas.width * (sourceHeight / sourceWidth)));
+          const context = cropCanvas.getContext("2d", { alpha: false });
+          if (!context) return;
+          context.drawImage(video, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, cropCanvas.width, cropCanvas.height);
+          const result = cropReader.decodeFromCanvas(cropCanvas);
+          const value = result.getText().trim();
+          const now = Date.now();
+          const previous = lastCandidateRef.current;
+          if (value && (value !== previous.value || now - previous.at > 1600)) {
+            lastCandidateRef.current = { value, at: now };
+            registerCode(value);
+          }
+        } catch {
+          // Nenhum código válido foi encontrado nesta imagem; continua lendo.
+        } finally {
+          cropScanBusyRef.current = false;
+        }
+      }, 120);
+
       videoHealthTimerRef.current = window.setTimeout(() => {
         const hasDimensions = video.videoWidth > 0 && video.videoHeight > 0;
         // Em alguns iPhones totalVideoFrames permanece 0 para MediaStream mesmo
@@ -342,6 +384,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
       setZoomCapability(null);
       setZoom(1);
       setRejectedMessage("");
+      lastCandidateRef.current = { value: "", at: 0 };
       setStatus("IDLE");
       return;
     }
@@ -430,7 +473,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
               {status === "IDLE" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-[#06182C] p-8 text-center text-white"><Camera className="h-12 w-12 text-[#8FB2D2]" /><div><p className="text-base font-black">Câmera pronta para iniciar</p><p className="mt-1 text-xs font-medium text-white/70">Toque abaixo para ativar a leitura em tempo real.</p></div><Button type="button" onClick={() => void startCamera()} className="h-12 bg-white px-7 font-black text-[#173D6E] hover:bg-[#EAF3FB]"><Camera className="mr-2 h-5 w-5" /> Iniciar câmera</Button></div>}
               {status === "STARTING" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-[#06182C]/90 px-6 text-center text-white"><Loader2 className="h-10 w-10 animate-spin" /><p className="font-black">Iniciando a câmera…</p><p className="text-xs font-semibold text-white/70">{cameraStage}</p></div>}
               {status === "ERROR" && <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 overflow-y-auto bg-[#06182C] p-5 text-center text-sm font-bold leading-6 text-white"><XCircle className="h-10 w-10 shrink-0 text-[#F28D98]" /><p>{cameraError}</p>{technicalError && <details className="w-full max-w-xl rounded-lg border border-white/20 bg-black/20 p-3 text-left"><summary className="cursor-pointer text-xs font-black text-[#BFD9F1]">Ver diagnóstico técnico</summary><pre className="mt-2 whitespace-pre-wrap break-all font-mono text-[10px] font-medium leading-4 text-white/80">{technicalError}</pre><button type="button" onClick={() => void navigator.clipboard?.writeText(technicalError)} className="mt-2 text-xs font-black text-white underline">Copiar diagnóstico</button></details>}<Button type="button" onClick={() => void startCamera()} className="h-11 shrink-0 bg-white font-black text-[#173D6E] hover:bg-[#EAF3FB]"><Camera className="mr-2 h-4 w-4" /> Tentar novamente</Button></div>}
-              {(status === "SEARCHING" || status === "READ" || status === "DUPLICATE" || status === "WAITING") && <div className="pointer-events-none absolute inset-x-[12%] top-1/2 h-24 -translate-y-1/2 rounded-xl border-2 border-white/80 shadow-[0_0_0_999px_rgba(6,24,44,.16)]"><div className="absolute inset-x-3 top-1/2 h-0.5 bg-[#E30613] shadow-[0_0_10px_#E30613]" /><span className="absolute -bottom-7 inset-x-0 text-center text-[10px] font-black text-white drop-shadow">Mantenha 15–25 cm de distância</span></div>}
+              {(status === "SEARCHING" || status === "READ" || status === "DUPLICATE" || status === "WAITING") && <div className="pointer-events-none absolute inset-x-[8%] top-1/2 h-16 -translate-y-1/2 rounded-lg border-2 border-white/90 shadow-[0_0_0_999px_rgba(6,24,44,.28)]"><div className="absolute inset-x-2 top-1/2 h-0.5 bg-[#E30613] shadow-[0_0_10px_#E30613]" /><span className="absolute -bottom-7 inset-x-0 text-center text-[10px] font-black text-white drop-shadow">Enquadre somente um código na faixa</span></div>}
               {zoomCapability && (status === "SEARCHING" || status === "READ" || status === "DUPLICATE" || status === "WAITING") && <div className="absolute right-3 top-3 flex items-center gap-1 rounded-xl border border-white/25 bg-[#06182C]/80 p-1 text-white shadow-lg backdrop-blur"><button type="button" onClick={() => void changeZoom(-1)} disabled={zoom <= zoomCapability.min} className="flex h-9 w-9 items-center justify-center rounded-lg disabled:opacity-35" aria-label="Diminuir zoom"><Minus className="h-4 w-4" /></button><span className="min-w-10 text-center text-xs font-black">{zoom.toFixed(1)}×</span><button type="button" onClick={() => void changeZoom(1)} disabled={zoom >= zoomCapability.max} className="flex h-9 w-9 items-center justify-center rounded-lg disabled:opacity-35" aria-label="Aumentar zoom"><Plus className="h-4 w-4" /></button></div>}
             </div>
             {status !== "IDLE" && <div className={`m-2 flex shrink-0 items-start gap-2 rounded-lg border px-3 py-2 text-[11px] font-bold sm:text-xs ${status === "READ" ? "border-[#5CB890] bg-[#EAF7F1] text-[#126245]" : status === "INVALID" || status === "ERROR" ? "border-[#E4A4AC] bg-[#FFF0F1] text-[#A51E2D]" : status === "DUPLICATE" || status === "WAITING" ? "border-[#E2B964] bg-[#FFF7E5] text-[#7A5210]" : "border-[#75A3CD] bg-[#EAF3FB] text-[#194E82]"}`}>{status === "STARTING" ? <Loader2 className="h-4 w-4 shrink-0 animate-spin" /> : status === "READ" ? <CheckCircle2 className="h-4 w-4 shrink-0" /> : status === "INVALID" || status === "ERROR" ? <XCircle className="h-4 w-4 shrink-0" /> : <ScanLine className="h-4 w-4 shrink-0" />}<div className="min-w-0 flex-1"><p>{statusMessage}</p>{lastCode && <p className="mt-0.5 break-all font-mono text-[10px] opacity-80">Último: {lastCode}</p>}{liveDiagnostic && status !== "ERROR" && <details className="mt-1"><summary className="cursor-pointer text-[9px] underline">Diagnóstico</summary><pre className="mt-1 whitespace-pre-wrap break-all font-mono text-[9px] font-medium leading-3 opacity-75">{liveDiagnostic}</pre></details>}</div></div>}
