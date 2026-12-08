@@ -422,7 +422,7 @@ export function BarcodeScannerDialog({ open, saving = false, onOpenChange, onCom
           </div>
         </DialogHeader>
 
-        <div className="grid min-h-0 flex-1 grid-rows-[minmax(220px,38dvh)_minmax(0,1fr)] lg:grid-cols-[minmax(0,1.45fr)_minmax(310px,.75fr)] lg:grid-rows-1">
+        <div className="grid min-h-0 flex-1 grid-rows-[minmax(380px,58dvh)_minmax(120px,1fr)] lg:grid-cols-[minmax(0,1.45fr)_minmax(310px,.75fr)] lg:grid-rows-1">
           <div className="flex min-h-0 flex-col bg-[#06182C]">
             {devices.length > 1 && <div className="shrink-0 border-b border-white/15 bg-[#0C2744] p-3"><label className="mb-1 block text-[9px] font-black uppercase tracking-wider text-white/70">Câmera</label><select value={deviceId} onChange={(event) => void changeCamera(event.target.value)} className="h-10 w-full rounded-lg border border-white/20 bg-[#173D6E] px-3 text-sm font-bold text-white outline-none">{devices.map((device, index) => <option key={device.id} value={device.id}>{device.label || `Câmera ${index + 1}`}</option>)}</select>{recommendedDeviceId && <button type="button" onClick={() => void changeCamera(recommendedDeviceId)} className="mt-2 w-full rounded-lg border border-[#F0C36D] bg-[#FFF4D6] px-3 py-2 text-xs font-black text-[#6E4A08]">Usar câmera traseira padrão — melhor foco</button>}</div>}
             <div className="relative min-h-0 flex-1 overflow-hidden">
