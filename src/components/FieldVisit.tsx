@@ -294,6 +294,7 @@ export function FieldVisit() {
   const [isChecklistModalOpen, setIsChecklistModalOpen] = useState<boolean>(false);
   
   const [isStandaloneAuditFlow, setIsStandaloneAuditFlow] = useState<boolean>(false);
+  const [isSimplifiedVisit, setIsSimplifiedVisit] = useState<boolean>(false);
 
   const canvasWrapperRef = useRef<HTMLDivElement>(null);
   const [canvasSize, setCanvasSize] = useState({ 
@@ -567,6 +568,7 @@ export function FieldVisit() {
 
   const startScheduledVisit = (ag: ApiAgendamento) => {
     setIsStandaloneAuditFlow(false);
+    setIsSimplifiedVisit(false);
     resetRouteCalculation();
     setStep("routing");
     
@@ -596,6 +598,7 @@ export function FieldVisit() {
 
   const startNewVisit = () => {
     setIsStandaloneAuditFlow(false);
+    setIsSimplifiedVisit(false);
     resetRouteCalculation();
     setIsManual(false);
     setSelectedRancher(null);
@@ -606,6 +609,7 @@ export function FieldVisit() {
 
   const startStandaloneAuditFlow = () => {
     setIsStandaloneAuditFlow(true);
+    setIsSimplifiedVisit(false);
     setIsManual(false);
     setSelectedRancher(null);
     setForm(emptyForm(today, userName));
@@ -827,6 +831,113 @@ export function FieldVisit() {
       }
     } catch (e) {
       setAlertModal({ isOpen: true, type: "error", title: "Erro Crítico", message: "Falha na comunicação de rede com o servidor." });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const executeSaveSimplifiedVisit = async () => {
+    if (!form.cod_produtor || !form.propriedade) {
+      setAlertModal({
+        isOpen: true,
+        type: "error",
+        title: "Selecione a fazenda",
+        message: "Escolha a fazenda visitada antes de salvar o registro simplificado.",
+      });
+      return;
+    }
+
+    if (!isRealLocation || !userLocation) {
+      setAlertModal({
+        isOpen: true,
+        type: "error",
+        title: "Localização necessária",
+        message: "Não foi possível coletar o GPS real. Ative a localização do celular e toque em tentar novamente.",
+      });
+      return;
+    }
+
+    if (!form.imagem) {
+      setAlertModal({
+        isOpen: true,
+        type: "error",
+        title: "Foto necessária",
+        message: "Tire uma foto da propriedade para concluir a visita simplificada.",
+      });
+      return;
+    }
+
+    const routeDistance = distance
+      ? Number.parseFloat(distance.replace(" km", ""))
+      : Number.NaN;
+    const simplifiedDistance = Number.isFinite(routeDistance)
+      ? routeDistance
+      : calculateStraightLineDistanceKm(EMPRESA_COORDS, userLocation);
+
+    setSaving(true);
+    try {
+      const payload = {
+        id_agendamento: form.id_agendamento || null,
+        id_comprador: user?.id,
+        cod_produtor: form.cod_produtor,
+        dataVisita: form.dataVisita,
+        gps_latitude: userLocation[0],
+        gps_longitude: userLocation[1],
+        distancia_percorrida_real: simplifiedDistance,
+        tipoVisita: "VISITA SIMPLIFICADA",
+        nome: formatToUpper(form.nome),
+        propriedade: formatToUpper(form.propriedade),
+        municipio: formatToUpper(form.municipio),
+        regiao: formatToUpper(mapCityToRegion(form.municipio)),
+        telefone: formatToUpper(form.telefone),
+        car: formatToUpper(form.car),
+        ie: formatToUpper(form.ie),
+        inscricao: formatToUpper(form.ie),
+        tipo_registro: "CADASTRADO",
+        visitante: formatToUpper(form.visitante),
+        imagem: form.imagem,
+        observacoes: "REGISTRO SIMPLIFICADO COM FOTO E LOCALIZAÇÃO GPS.",
+        lotes: [],
+        checklist_dados: {},
+        checklist_obs: {},
+        checklist_status: null,
+      };
+
+      const result = await api.saveVisit(payload);
+      if (!result.success) {
+        setAlertModal({
+          isOpen: true,
+          type: "error",
+          title: "Não foi possível salvar",
+          message: result.message || "A visita simplificada não foi gravada. Tente novamente.",
+        });
+        return;
+      }
+
+      setAlertModal({
+        isOpen: true,
+        type: "success",
+        title: "Visita simplificada salva",
+        message: "A foto e a localização da fazenda foram registradas com sucesso.",
+      });
+      setAgendamentosPendentes((prev) =>
+        prev.filter((ag) => String(ag.ID_AGENDAMENTO) !== String(form.id_agendamento)),
+      );
+      setStep("idle");
+      resetRouteCalculation();
+      setUserLocation(null);
+      setIsRealLocation(false);
+      setIsSimplifiedVisit(false);
+      setForm(emptyForm(today, userName));
+      setSelectedRancher(null);
+      setIsManual(false);
+    } catch (error) {
+      setAlertModal({
+        isOpen: true,
+        type: "error",
+        title: "Erro de comunicação",
+        message: "Verifique sua internet e tente salvar novamente.",
+      });
     } finally {
       setSaving(false);
     }
@@ -1163,18 +1274,52 @@ export function FieldVisit() {
             {step === "form" && (
               <div className="space-y-6 animate-fade-in pb-10">
                 
-                <div className="flex items-center justify-between bg-white p-4 rounded-xl shadow-sm border border-slate-200">
-                  <h2 className="text-lg font-black text-slate-800 flex items-center gap-2">
-                    {isStandaloneAuditFlow ? <ClipboardCheck className="w-5 h-5 text-emerald-600" /> : <FileText className="w-5 h-5 text-primary" />}
-                    {isStandaloneAuditFlow ? "Auditoria Técnica Avulsa" : "Formulário de Campo"}
-                  </h2>
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-col gap-3 bg-white p-4 rounded-xl shadow-sm border border-slate-200 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex items-center gap-3">
+                    <h2 className="text-lg font-black text-slate-800 flex items-center gap-2">
+                      {isStandaloneAuditFlow ? (
+                        <ClipboardCheck className="w-5 h-5 text-emerald-600" />
+                      ) : isSimplifiedVisit ? (
+                        <Camera className="w-5 h-5 text-blue-700" />
+                      ) : (
+                        <FileText className="w-5 h-5 text-primary" />
+                      )}
+                      {isStandaloneAuditFlow
+                        ? "Auditoria Técnica Avulsa"
+                        : isSimplifiedVisit
+                          ? "Visita simplificada"
+                          : "Formulário de Campo"}
+                    </h2>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!isStandaloneAuditFlow && (
+                      <div className="flex rounded-lg border border-slate-200 bg-slate-50 p-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className={`h-8 px-3 text-[11px] font-black ${!isSimplifiedVisit ? "bg-white text-primary shadow-sm hover:bg-white" : "text-slate-500"}`}
+                          onClick={() => setIsSimplifiedVisit(false)}
+                        >
+                          <FileText className="mr-1.5 h-3.5 w-3.5" /> COMPLETA
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className={`h-8 px-3 text-[11px] font-black ${isSimplifiedVisit ? "bg-blue-700 text-white shadow-sm hover:bg-blue-800 hover:text-white" : "text-slate-500"}`}
+                          onClick={() => setIsSimplifiedVisit(true)}
+                        >
+                          <Camera className="mr-1.5 h-3.5 w-3.5" /> SIMPLIFICADA
+                        </Button>
+                      </div>
+                    )}
                     {isStandaloneAuditFlow && (
                       <Button variant="outline" size="sm" className="font-bold border-slate-200 text-slate-600 h-9" onClick={() => { setStep("idle"); setIsStandaloneAuditFlow(false); setSelectedRancher(null); }}>
                         VOLTAR
                       </Button>
                     )}
-                    <Button variant="ghost" size="sm" className="text-slate-500 hover:bg-slate-100 font-bold" onClick={() => { setStep("idle"); resetRouteCalculation(); setUserLocation(null); setIsRealLocation(false); setIsStandaloneAuditFlow(false); }}>
+                    <Button variant="ghost" size="sm" className="text-slate-500 hover:bg-slate-100 font-bold" onClick={() => { setStep("idle"); resetRouteCalculation(); setUserLocation(null); setIsRealLocation(false); setIsStandaloneAuditFlow(false); setIsSimplifiedVisit(false); }}>
                       <X className="w-4 h-4 mr-1" /> FECHAR
                     </Button>
                   </div>
@@ -1247,6 +1392,182 @@ export function FieldVisit() {
                       disabled={saving}
                     >
                       {saving ? <><Loader2 className="w-6 h-6 animate-spin mr-3" /> SALVANDO NO SISTEMA...</> : "SALVAR AUDITORIA AVULSA"}
+                    </Button>
+                  </div>
+                ) : isSimplifiedVisit ? (
+                  <div className="space-y-5">
+                    <div className="rounded-2xl border border-blue-200 bg-gradient-to-br from-blue-50 to-white p-5 shadow-sm">
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-blue-700 text-white shadow-sm">
+                          <Camera className="h-5 w-5" />
+                        </div>
+                        <div>
+                          <h3 className="font-black text-blue-950">Registro rápido da visita</h3>
+                          <p className="mt-1 text-sm font-medium leading-relaxed text-blue-900/70">
+                            Confirme a fazenda, aguarde o GPS e tire uma foto. Nenhum outro campo do formulário completo será exigido.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <Card className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                      <CardHeader className="border-b border-slate-100 bg-slate-50 px-5 py-3">
+                        <CardTitle className="flex items-center gap-2 text-sm font-bold text-slate-700">
+                          <Building2 className="h-4 w-4 text-primary" /> Fazenda visitada
+                        </CardTitle>
+                      </CardHeader>
+                      <CardContent className="p-5">
+                        {form.cod_produtor && form.propriedade ? (
+                          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
+                                <p className="truncate text-sm font-black uppercase text-slate-900">{form.propriedade}</p>
+                              </div>
+                              <p className="ml-7 mt-1 truncate text-xs font-bold uppercase text-slate-500">{form.nome}</p>
+                              <p className="ml-7 mt-1 flex items-center gap-1 text-xs font-semibold uppercase text-slate-400">
+                                <MapPin className="h-3.5 w-3.5" /> {form.municipio || "Município não informado"}
+                              </p>
+                            </div>
+                            {!isScheduled && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                className="h-10 shrink-0 border-slate-200 font-bold text-slate-600"
+                                onClick={() => setIsSearchModalOpen(true)}
+                              >
+                                <Search className="mr-2 h-4 w-4" /> TROCAR FAZENDA
+                              </Button>
+                            )}
+                          </div>
+                        ) : (
+                          <Button
+                            type="button"
+                            className="h-12 w-full bg-slate-800 font-black text-white hover:bg-slate-900"
+                            onClick={() => setIsSearchModalOpen(true)}
+                          >
+                            <Search className="mr-2 h-5 w-5" /> SELECIONAR FAZENDA
+                          </Button>
+                        )}
+                      </CardContent>
+                    </Card>
+
+                    <Card className={`rounded-xl border shadow-sm ${isRealLocation ? "border-emerald-200 bg-emerald-50" : "border-amber-200 bg-amber-50"}`}>
+                      <CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex items-start gap-3">
+                          {isRealLocation ? (
+                            <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-600" />
+                          ) : (
+                            <MapPinOff className="mt-0.5 h-6 w-6 shrink-0 text-amber-700" />
+                          )}
+                          <div>
+                            <p className={`text-sm font-black ${isRealLocation ? "text-emerald-900" : "text-amber-900"}`}>
+                              {isRealLocation ? "Localização coletada" : "GPS real não coletado"}
+                            </p>
+                            {isRealLocation && userLocation ? (
+                              <p className="mt-1 font-mono text-xs font-bold text-emerald-800/70">
+                                {userLocation[0].toFixed(6)}, {userLocation[1].toFixed(6)}
+                              </p>
+                            ) : (
+                              <p className="mt-1 text-xs font-semibold text-amber-800/80">
+                                Ative a localização do aparelho para salvar a visita.
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        {!isRealLocation && (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="h-10 shrink-0 border-amber-300 bg-white font-bold text-amber-900 hover:bg-amber-100"
+                            onClick={retryLocation}
+                          >
+                            <RefreshCw className="mr-2 h-4 w-4" /> TENTAR NOVAMENTE
+                          </Button>
+                        )}
+                      </CardContent>
+                    </Card>
+
+                    <Card className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+                      <CardHeader className="border-b border-slate-100 bg-slate-50 px-5 py-3">
+                        <CardTitle className="flex items-center gap-2 text-sm font-bold text-slate-700">
+                          <Camera className="h-4 w-4 text-blue-700" /> Foto da propriedade <span className="text-red-600">*</span>
+                        </CardTitle>
+                      </CardHeader>
+                      <CardContent className="p-5">
+                        <input
+                          type="file"
+                          accept="image/*"
+                          className="hidden"
+                          ref={fileInputImageRef}
+                          onChange={handleCaptureImagePhoto}
+                        />
+                        {form.imagem ? (
+                          <div className="space-y-4">
+                            <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+                              <img src={form.imagem} alt="Foto da visita simplificada" className="h-56 w-full object-cover sm:h-72" />
+                            </div>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <Button
+                                type="button"
+                                variant="outline"
+                                className="h-11 border-blue-200 font-bold text-blue-700"
+                                onClick={() => {
+                                  fileInputImageRef.current?.setAttribute("capture", "environment");
+                                  fileInputImageRef.current?.click();
+                                }}
+                              >
+                                <Camera className="mr-2 h-4 w-4" /> TIRAR OUTRA FOTO
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                className="h-11 border-red-200 font-bold text-red-600 hover:bg-red-50 hover:text-red-700"
+                                onClick={clearCapturedPhoto}
+                              >
+                                <Trash2 className="mr-2 h-4 w-4" /> EXCLUIR FOTO
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <Button
+                              type="button"
+                              className="h-14 bg-blue-700 font-black text-white hover:bg-blue-800"
+                              onClick={() => {
+                                fileInputImageRef.current?.setAttribute("capture", "environment");
+                                fileInputImageRef.current?.click();
+                              }}
+                            >
+                              <Camera className="mr-2 h-5 w-5" /> TIRAR FOTO AGORA
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              className="h-14 border-slate-200 font-bold text-slate-600"
+                              onClick={() => {
+                                fileInputImageRef.current?.removeAttribute("capture");
+                                fileInputImageRef.current?.click();
+                              }}
+                            >
+                              <ImageIcon className="mr-2 h-5 w-5" /> ESCOLHER DA GALERIA
+                            </Button>
+                          </div>
+                        )}
+                      </CardContent>
+                    </Card>
+
+                    <Button
+                      type="button"
+                      className="h-16 w-full rounded-xl bg-blue-700 text-base font-black text-white shadow-lg shadow-blue-700/20 hover:bg-blue-800"
+                      onClick={executeSaveSimplifiedVisit}
+                      disabled={saving || !form.cod_produtor || !form.imagem || !isRealLocation}
+                    >
+                      {saving ? (
+                        <><Loader2 className="mr-3 h-5 w-5 animate-spin" /> SALVANDO VISITA...</>
+                      ) : (
+                        <><CheckCircle2 className="mr-3 h-5 w-5" /> SALVAR FOTO E LOCALIZAÇÃO</>
+                      )}
                     </Button>
                   </div>
                 ) : (

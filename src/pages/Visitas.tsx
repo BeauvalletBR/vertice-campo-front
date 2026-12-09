@@ -44,6 +44,7 @@ import {
   Pencil,
   RefreshCw,
   ExternalLink,
+  Camera,
 } from "lucide-react";
 import { toast } from "sonner";
 import html2canvas from "html2canvas";
@@ -141,6 +142,10 @@ interface CheckinReport {
   latitude?: number | null;
   longitude?: number | null;
 }
+
+const isSimplifiedVisit = (
+  visit: Pick<CheckinReport, "tipoVisita"> | null | undefined,
+) => String(visit?.tipoVisita || "").trim().toUpperCase() === "VISITA SIMPLIFICADA";
 
 const formatarDataBruta = (dataString: string | null | undefined) => {
   if (!dataString) return "-";
@@ -883,7 +888,8 @@ export default function Visitas() {
 
       const xOffset = (pdfWidth - imgWidth) / 2;
       pdf.addImage(imgData, "PNG", xOffset, 0, imgWidth, imgHeight);
-      pdf.save(`Checkin_${selectedReport.nome.replace(/\s+/g, '_')}_${formatarDataBruta(selectedReport.data).replace(/\//g, '-')}.pdf`);
+      const reportPrefix = isSimplifiedVisit(selectedReport) ? "Visita_Simplificada" : "Checkin";
+      pdf.save(`${reportPrefix}_${selectedReport.nome.replace(/\s+/g, '_')}_${formatarDataBruta(selectedReport.data).replace(/\//g, '-')}.pdf`);
       toast.success("PDF gerado com sucesso!");
     } catch (error) {
       toast.error("Erro ao gerar o PDF.");
@@ -985,13 +991,21 @@ export default function Visitas() {
     }
 
     return (
-      <TableRow key={`ult-${v.id}`} className="transition-colors hover:bg-slate-50">
+      <TableRow
+        key={`ult-${v.id}`}
+        className={`transition-colors ${isSimplifiedVisit(v) ? "bg-cyan-50/60 hover:bg-cyan-50" : "hover:bg-slate-50"}`}
+      >
         <TableCell className="py-4 text-sm font-medium text-slate-600 whitespace-nowrap">
            {formatarDataBruta(v.data)} 
         </TableCell>
         <TableCell className="px-4 py-4">
           <p className="font-bold text-sm text-slate-800 uppercase">{v.nome}</p>
           <p className="text-xs font-medium text-slate-500 mt-0.5 uppercase">{v.propriedade}</p>
+          {isSimplifiedVisit(v) && (
+            <span className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-cyan-200 bg-cyan-100 px-2.5 py-1 text-[10px] font-black uppercase tracking-wide text-cyan-800">
+              <Camera className="h-3 w-3" /> Simplificada · Foto + GPS
+            </span>
+          )}
         </TableCell>
         <TableCell className="py-4 text-sm whitespace-nowrap">
           <div className="flex items-center gap-1.5 font-bold text-[11px] text-slate-600 bg-slate-100 px-2.5 py-1 rounded-md w-fit uppercase">
@@ -1909,11 +1923,15 @@ export default function Visitas() {
         {selectedReport && (
           <div className="fixed inset-0 z-[500] flex items-center justify-center bg-slate-900/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
             <Card className="w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl border-none rounded-2xl overflow-hidden">
-              <div className="h-2 w-full bg-primary" />
+              <div className={`h-2 w-full ${isSimplifiedVisit(selectedReport) ? "bg-cyan-600" : "bg-primary"}`} />
               <CardHeader className="border-b bg-white pb-4 shrink-0">
                 <div className="flex justify-between items-center mb-2">
                   <CardTitle className="text-xl font-black flex items-center gap-2 text-slate-800">
-                    <FileText className="w-6 h-6 text-primary" /> Relatório de Check-in (Visita)
+                    {isSimplifiedVisit(selectedReport) ? (
+                      <><Camera className="w-6 h-6 text-cyan-700" /> Registro de Visita Simplificada</>
+                    ) : (
+                      <><FileText className="w-6 h-6 text-primary" /> Relatório de Check-in (Visita)</>
+                    )}
                   </CardTitle>
                   <button onClick={() => setSelectedReport(null)} className="p-2 hover:bg-slate-100 rounded-full transition-colors text-slate-400">
                     <X className="w-5 h-5" />
@@ -1923,6 +1941,97 @@ export default function Visitas() {
               
               <CardContent className="overflow-y-auto p-0 bg-slate-50/50 custom-scrollbar">
                 <div ref={reportRef} className="p-8 space-y-6 bg-white">
+                  {isSimplifiedVisit(selectedReport) ? (
+                    <>
+                      <div className="border-b-2 border-cyan-600 pb-4 mb-6 flex justify-between items-end gap-6">
+                        <div className="flex items-center gap-4">
+                          <img
+                            src="/logo.png"
+                            alt="Logo Empresa"
+                            className="h-14 object-contain"
+                          />
+                          <div>
+                            <div className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-cyan-100 px-3 py-1 text-[10px] font-black uppercase tracking-widest text-cyan-800">
+                              <Camera className="h-3.5 w-3.5" /> Visita simplificada
+                            </div>
+                            <h2 className="text-2xl font-black text-slate-900 uppercase tracking-tight">Registro de Campo</h2>
+                            <p className="text-sm font-bold text-slate-500 mt-1">Evidência fotográfica e localização GPS</p>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Data da visita</p>
+                          <p className="text-sm font-black text-slate-800">
+                            {selectedReport.data && selectedReport.data !== "-" ? new Date(selectedReport.data).toLocaleString("pt-BR") : "-"}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-cyan-200 bg-cyan-50 px-5 py-4 text-sm font-bold text-cyan-950">
+                        Este registro foi realizado no modo simplificado. Foram coletados apenas a propriedade, a foto da visita e a localização do aparelho.
+                      </div>
+
+                      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-slate-100 shadow-sm">
+                        {selectedReport.imagem ? (
+                          <img
+                            src={selectedReport.imagem}
+                            alt="Evidência fotográfica da visita simplificada"
+                            className="h-80 w-full object-contain bg-slate-950"
+                            crossOrigin="anonymous"
+                          />
+                        ) : (
+                          <div className="flex h-64 flex-col items-center justify-center text-slate-400">
+                            <ImageIcon className="mb-3 h-10 w-10 opacity-40" />
+                            <span className="text-xs font-black uppercase tracking-widest">Foto não disponível</span>
+                          </div>
+                        )}
+                        <div className="border-t border-slate-200 bg-white px-5 py-3 text-xs font-bold uppercase tracking-wide text-slate-500">
+                          Evidência registrada durante a visita
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-4">
+                        <div className="col-span-2 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Fazenda / propriedade</p>
+                          <p className="mt-1 text-lg font-black uppercase text-slate-900">{selectedReport.propriedade || selectedReport.proprietario || "Não informada"}</p>
+                          <p className="mt-1 text-sm font-bold uppercase text-slate-600">{selectedReport.nome}</p>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Município</p>
+                          <p className="mt-1 font-black uppercase text-slate-800">{selectedReport.municipio || "Não informado"}</p>
+                        </div>
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Inscrição estadual</p>
+                          <p className="mt-1 font-black uppercase text-slate-800">{selectedReport.ie || "Não informada"}</p>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+                        <h3 className="mb-4 flex items-center gap-2 border-b border-slate-100 pb-3 text-[11px] font-black uppercase tracking-wider text-slate-500">
+                          <MapPin className="h-4 w-4 text-cyan-700" /> Localização coletada
+                        </h3>
+                        <div className="grid grid-cols-3 gap-5">
+                          <div>
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Latitude</p>
+                            <p className="mt-1 font-mono text-sm font-black text-slate-800">{selectedReport.latitude ?? "Não disponível"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Longitude</p>
+                            <p className="mt-1 font-mono text-sm font-black text-slate-800">{selectedReport.longitude ?? "Não disponível"}</p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Distância registrada</p>
+                            <p className="mt-1 text-sm font-black text-slate-800">{selectedReport.distancia || "Não disponível"}</p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-10 border-t border-slate-200 pt-3 text-center">
+                        <p className="font-black text-sm uppercase text-slate-800">{selectedReport.visitante}</p>
+                        <p className="mt-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">Responsável pelo registro</p>
+                      </div>
+                    </>
+                  ) : (
+                    <>
                   
                   <div className="border-b-2 border-primary pb-4 mb-6 flex justify-between items-end">
                     <div className="flex items-center gap-4">
@@ -2072,6 +2181,9 @@ export default function Visitas() {
                       <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mt-auto">Produtor</p>
                     </div>
                   </div>
+
+                    </>
+                  )}
 
                 </div>
               </CardContent>

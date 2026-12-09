@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import {
   CalendarRange,
   ClipboardList,
+  FileDown,
+  Layers3,
   Loader2,
   RefreshCw,
   ShoppingCart,
@@ -11,6 +13,14 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { useAuth } from "@/contexts/AuthContext";
 import {
@@ -21,10 +31,12 @@ import {
   getUniquePlanningRecords,
   toNumber,
 } from "@/lib/escala-planning";
+import { exportEscalaAnaliseMensalPdf } from "@/lib/escala-analise-mensal-report";
 import { consultarEscala } from "@/services/escala";
 import type { EscalaLinha } from "@/types/escala";
 
 type DateBasis = "scale" | "order";
+type ReportScope = "order" | "scale" | "both";
 
 interface DailyMetrics {
   date: string;
@@ -368,6 +380,9 @@ export default function EscalaAnaliseMensal() {
   const [selectedMonth, setSelectedMonth] = useState(getCurrentMonth);
   const [rows, setRows] = useState<EscalaLinha[]>([]);
   const [loading, setLoading] = useState(true);
+  const [exportingPdf, setExportingPdf] = useState(false);
+  const [reportDialogOpen, setReportDialogOpen] = useState(false);
+  const [reportScope, setReportScope] = useState<ReportScope>("order");
   const [refreshVersion, setRefreshVersion] = useState(0);
 
   useEffect(() => {
@@ -412,6 +427,48 @@ export default function EscalaAnaliseMensal() {
     () => buildWeeklyMetrics(rows, "order", selectedMonth),
     [rows, selectedMonth],
   );
+
+  const handleExportPdf = async () => {
+    if (loading || exportingPdf) return;
+    const sections = [];
+    if (reportScope === "order" || reportScope === "both") {
+      sections.push({
+        title: "Compra do Dia",
+        description: "Agrupamento pela data em que cada pedido foi comprado.",
+        color: [217, 107, 26] as [number, number, number],
+        weeks: orderWeeks,
+      });
+    }
+    if (reportScope === "scale" || reportScope === "both") {
+      sections.push({
+        title: "Escala do Dia",
+        description: "Agrupamento pela data de abate informada no planejamento.",
+        color: [23, 61, 110] as [number, number, number],
+        weeks: scaleWeeks,
+      });
+    }
+
+    if (sections.every((section) => section.weeks.length === 0)) {
+      toast.warning("Não há dados no mês selecionado para gerar o relatório.");
+      return;
+    }
+
+    setExportingPdf(true);
+    try {
+      await exportEscalaAnaliseMensalPdf({
+        monthValue: selectedMonth,
+        monthLabel: formatMonth(selectedMonth),
+        sections,
+      });
+      setReportDialogOpen(false);
+      toast.success("Relatório mensal gerado com sucesso.");
+    } catch (error) {
+      console.error("Falha ao gerar o relatório da análise mensal:", error);
+      toast.error("Não foi possível gerar o relatório da análise mensal.");
+    } finally {
+      setExportingPdf(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#F3F6FA] p-3 pb-20 sm:p-5 lg:p-6">
@@ -463,6 +520,21 @@ export default function EscalaAnaliseMensal() {
                 <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
                 Atualizar
               </Button>
+              <Button
+                className="h-10 gap-2 rounded-xl bg-[#173D6E] px-4 font-bold text-white shadow-sm hover:bg-[#102F57]"
+                disabled={loading || exportingPdf}
+                onClick={() => {
+                  setReportScope("order");
+                  setReportDialogOpen(true);
+                }}
+              >
+                {exportingPdf ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <FileDown className="h-4 w-4" />
+                )}
+                {exportingPdf ? "Gerando..." : "Gerar PDF"}
+              </Button>
             </div>
           </div>
         </header>
@@ -502,6 +574,121 @@ export default function EscalaAnaliseMensal() {
           </div>
         )}
       </div>
+
+      <Dialog open={reportDialogOpen} onOpenChange={setReportDialogOpen}>
+        <DialogContent className="max-w-xl overflow-hidden border-0 p-0 shadow-2xl">
+          <div className="grid h-1.5 grid-cols-2">
+            <span className="bg-[#D96B1A]" />
+            <span className="bg-[#173D6E]" />
+          </div>
+          <div className="space-y-5 p-6 pt-4">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2 text-xl font-black text-[#173D6E]">
+                <FileDown className="h-5 w-5" /> Gerar relatório mensal
+              </DialogTitle>
+              <DialogDescription className="font-medium text-[#60758A]">
+                Escolha quais informações devem entrar no PDF de {formatMonth(selectedMonth)}.
+              </DialogDescription>
+            </DialogHeader>
+
+            <div className="grid gap-3">
+              <button
+                type="button"
+                aria-pressed={reportScope === "order"}
+                onClick={() => setReportScope("order")}
+                className={`flex items-center gap-4 rounded-xl border-2 p-4 text-left transition-all ${
+                  reportScope === "order"
+                    ? "border-[#D96B1A] bg-[#FFF5E9] shadow-sm"
+                    : "border-[#D8E2EC] bg-white hover:border-[#E8B68E] hover:bg-[#FFFAF5]"
+                }`}
+              >
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#D96B1A] text-white">
+                  <ShoppingCart className="h-5 w-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-2 font-black text-[#173D6E]">
+                    Compra do Dia
+                    <Badge className="bg-[#D96B1A] text-[9px] text-white hover:bg-[#D96B1A]">PADRÃO</Badge>
+                  </span>
+                  <span className="mt-1 block text-xs font-semibold text-[#60758A]">
+                    Considera a data em que cada pedido foi comprado.
+                  </span>
+                </span>
+                <span className={`h-5 w-5 rounded-full border-2 ${reportScope === "order" ? "border-[#D96B1A] bg-[#D96B1A] ring-4 ring-[#FCE5D2]" : "border-[#B9C8D6]"}`} />
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={reportScope === "scale"}
+                onClick={() => setReportScope("scale")}
+                className={`flex items-center gap-4 rounded-xl border-2 p-4 text-left transition-all ${
+                  reportScope === "scale"
+                    ? "border-[#173D6E] bg-[#EDF4FB] shadow-sm"
+                    : "border-[#D8E2EC] bg-white hover:border-[#9BB4CE] hover:bg-[#F7FAFD]"
+                }`}
+              >
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#173D6E] text-white">
+                  <CalendarRange className="h-5 w-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="font-black text-[#173D6E]">Escala do Dia</span>
+                  <span className="mt-1 block text-xs font-semibold text-[#60758A]">
+                    Considera a data de abate informada no planejamento.
+                  </span>
+                </span>
+                <span className={`h-5 w-5 rounded-full border-2 ${reportScope === "scale" ? "border-[#173D6E] bg-[#173D6E] ring-4 ring-[#DCE8F4]" : "border-[#B9C8D6]"}`} />
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={reportScope === "both"}
+                onClick={() => setReportScope("both")}
+                className={`flex items-center gap-4 rounded-xl border-2 p-4 text-left transition-all ${
+                  reportScope === "both"
+                    ? "border-[#1B58A0] bg-[#F2F6FB] shadow-sm"
+                    : "border-[#D8E2EC] bg-white hover:border-[#9BB4CE] hover:bg-[#F7FAFD]"
+                }`}
+              >
+                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#D96B1A] to-[#173D6E] text-white">
+                  <Layers3 className="h-5 w-5" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="font-black text-[#173D6E]">Os dois</span>
+                  <span className="mt-1 block text-xs font-semibold text-[#60758A]">
+                    Gera Compra do Dia e Escala do Dia no mesmo arquivo.
+                  </span>
+                </span>
+                <span className={`h-5 w-5 rounded-full border-2 ${reportScope === "both" ? "border-[#1B58A0] bg-[#1B58A0] ring-4 ring-[#DCE8F4]" : "border-[#B9C8D6]"}`} />
+              </button>
+            </div>
+
+            <DialogFooter className="gap-2 sm:space-x-0">
+              <Button
+                type="button"
+                variant="outline"
+                className="h-11 border-[#C9D6E2] font-bold text-[#60758A]"
+                onClick={() => setReportDialogOpen(false)}
+                disabled={exportingPdf}
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="button"
+                className="h-11 bg-[#173D6E] px-5 font-black text-white hover:bg-[#102F57]"
+                onClick={() => void handleExportPdf()}
+                disabled={exportingPdf}
+              >
+                {exportingPdf ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : (
+                  <FileDown className="mr-2 h-4 w-4" />
+                )}
+                {exportingPdf ? "Gerando PDF..." : "Confirmar e gerar"}
+              </Button>
+            </DialogFooter>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
