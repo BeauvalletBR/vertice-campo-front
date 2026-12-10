@@ -106,6 +106,7 @@ import {
   getEffectivePremium,
 } from "@/lib/escala-pricing";
 import { exportScalePlanningToExcel } from "@/lib/escala-excel";
+import { exportScalePlanningToPdf } from "@/lib/escala-planejamento-report";
 import { exportScaleAgrotoolsPdf } from "@/lib/escala-agrotools-report";
 import {
   addDays,
@@ -1054,6 +1055,7 @@ export default function Escala() {
   const [agrotoolsReportDate, setAgrotoolsReportDate] = useState("");
   const [exportingAgrotoolsReport, setExportingAgrotoolsReport] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [openDays, setOpenDays] = useState<Record<string, boolean>>(
     () => restoredPlanningView?.openDays || {},
   );
@@ -1960,6 +1962,33 @@ export default function Escala() {
     }
   };
 
+  const handleExportPdf = async () => {
+    if (lines.length === 0) {
+      toast.warning("Não existem dados na semana selecionada para exportar.");
+      return;
+    }
+
+    setExportingPdf(true);
+    try {
+      await exportScalePlanningToPdf({
+        rows: lines,
+        selectedWeek,
+        dateStart,
+        dateEnd,
+      });
+      toast.success("Relatório PDF gerado com sucesso.");
+    } catch (error) {
+      console.error("Erro ao exportar a escala para PDF:", error);
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Não foi possível gerar o relatório PDF.",
+      );
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   const requestInactivateScale = (
     idEscala: number,
     version: number,
@@ -2808,20 +2837,50 @@ export default function Escala() {
                   </DropdownMenuContent>
                 </DropdownMenu>
 
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={loading || exportingExcel}
-                  className="h-10 gap-2 rounded-xl border-[#7FB89E] bg-[#F0F8F4] px-4 text-xs font-extrabold text-[#216E4E] shadow-sm hover:border-[#3E8F6A] hover:bg-[#E2F3EA] disabled:border-[#D4DFE8] disabled:bg-[#F5F8FB] disabled:text-[#90A3B7]"
-                  onClick={() => void handleExportExcel()}
-                >
-                  {exportingExcel ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <FileSpreadsheet className="h-3.5 w-3.5" />
-                  )}
-                  {exportingExcel ? "Gerando Excel..." : "Exportar Excel"}
-                </Button>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={loading || exportingExcel || exportingPdf}
+                      className="h-10 gap-2 rounded-xl border-[#7FB89E] bg-[#F0F8F4] px-4 text-xs font-extrabold text-[#216E4E] shadow-sm hover:border-[#3E8F6A] hover:bg-[#E2F3EA] disabled:border-[#D4DFE8] disabled:bg-[#F5F8FB] disabled:text-[#90A3B7]"
+                    >
+                      {exportingExcel || exportingPdf ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <FileText className="h-3.5 w-3.5" />
+                      )}
+                      {exportingExcel || exportingPdf ? "Gerando..." : "Exportar"}
+                      {!exportingExcel && !exportingPdf && <ChevronDown className="h-3.5 w-3.5" />}
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-64 rounded-xl border-[#C9D8E6] p-1.5 shadow-xl">
+                    <DropdownMenuLabel className="px-3 py-2 text-[10px] font-black uppercase tracking-[0.1em] text-[#60758A]">
+                      Formato do relatório
+                    </DropdownMenuLabel>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      className="gap-3 rounded-lg px-3 py-2.5 font-bold text-[#173D6E]"
+                      onSelect={() => void handleExportPdf()}
+                    >
+                      <FileText className="h-4 w-4 text-[#B5122B]" />
+                      <div>
+                        <p>PDF completo</p>
+                        <p className="text-[10px] font-medium text-[#71869A]">Semana inteira, pronta para leitura</p>
+                      </div>
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      className="gap-3 rounded-lg px-3 py-2.5 font-bold text-[#173D6E]"
+                      onSelect={() => void handleExportExcel()}
+                    >
+                      <FileSpreadsheet className="h-4 w-4 text-[#217346]" />
+                      <div>
+                        <p>Excel</p>
+                        <p className="text-[10px] font-medium text-[#71869A]">Planilha editável da semana</p>
+                      </div>
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
             </div>
           </CardContent>

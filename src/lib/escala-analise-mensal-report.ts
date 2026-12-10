@@ -52,6 +52,15 @@ const formatDay = (value: string) => {
   return label.replace(".", "");
 };
 
+const getLocalIsoDate = (date = new Date()) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
+const softenColor = (
+  color: [number, number, number],
+  whiteRatio = 0.86,
+): [number, number, number] =>
+  color.map((channel) => Math.round(channel + (255 - channel) * whiteRatio)) as [number, number, number];
+
 const getTotals = (weeks: EscalaAnaliseMensalReportWeek[]) =>
   weeks.reduce(
     (total, week) => ({
@@ -170,11 +179,14 @@ export async function exportEscalaAnaliseMensalPdf({
     }
 
     const body: Array<Array<string>> = [];
+    const today = getLocalIsoDate();
+    const todayRowIndexes = new Set<number>();
     section.weeks.forEach((week) => {
       week.days.forEach((day) => {
+        if (day.date === today) todayRowIndexes.add(body.length);
         body.push([
           `S${String(week.week).padStart(2, "0")}`,
-          formatDay(day.date),
+          day.date === today ? `${formatDay(day.date)}  •  HOJE` : formatDay(day.date),
           numberFormat.format(day.animals),
           numberFormat.format(day.bulls),
           numberFormat.format(day.cows),
@@ -224,6 +236,11 @@ export async function exportEscalaAnaliseMensalPdf({
         6: { halign: "right" },
       },
       didParseCell: (data) => {
+        if (data.section === "body" && todayRowIndexes.has(data.row.index)) {
+          data.cell.styles.fillColor = softenColor(section.color);
+          data.cell.styles.textColor = section.color;
+          data.cell.styles.fontStyle = "bold";
+        }
         if (
           data.section === "body" &&
           String(data.row.raw[0] || "").startsWith("TOTAL")

@@ -64,6 +64,9 @@ const getCurrentMonth = () => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 };
 
+const getLocalIsoDate = (date = new Date()) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+
 const parseLocalDate = (value: string) => {
   const [year, month, day] = value.split("-").map(Number);
   return new Date(year, month - 1, day, 12);
@@ -269,8 +272,12 @@ function MonthlyAnalysisSection({
         </Card>
       ) : (
         <div className="grid grid-cols-1 gap-4 2xl:grid-cols-2">
-          {weeks.map((week) => (
-            <Card
+          {weeks.map((week) => {
+            const today = getLocalIsoDate();
+            const isCurrentWeek = today >= week.start && today <= week.end;
+            const purchasedToday = week.days.find((day) => day.date === today)?.animals || 0;
+
+            return <Card
               key={`${basis}-${week.key}`}
               className="overflow-hidden rounded-2xl border border-[#D3DEE9] bg-white shadow-[0_5px_18px_rgba(23,61,110,0.05)]"
             >
@@ -294,6 +301,16 @@ function MonthlyAnalysisSection({
                     <p className="mt-2 text-sm font-black">
                       {numberFormat.format(week.animals)} animais
                     </p>
+                    {basis === "order" && isCurrentWeek && (
+                      <div className="mt-3 rounded-lg border border-white/25 bg-white/15 px-2.5 py-2 shadow-sm">
+                        <p className="text-[9px] font-black uppercase tracking-[0.08em] text-white/75">
+                          Comprado hoje
+                        </p>
+                        <p className="mt-0.5 text-sm font-black text-white">
+                          {numberFormat.format(purchasedToday)} {purchasedToday === 1 ? "animal" : "animais"}
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -366,8 +383,8 @@ function MonthlyAnalysisSection({
                   </table>
                 </div>
               </div>
-            </Card>
-          ))}
+            </Card>;
+          })}
         </div>
       )}
     </section>
