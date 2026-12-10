@@ -18,6 +18,10 @@ interface FlowNodeDraft { id: string; productId: string; parentNodeId: string | 
 interface FlowDraft { id: string; rootProductId: string; productIds: string[]; nodes: FlowNodeDraft[]; firstWeight: string }
 
 const newNodeId = () => `node-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+const isUsableFlow = (flow: FlowDraft) => Boolean(flow.rootProductId && flow.nodes.length > 0);
+const finalOutputCount = (flow: FlowDraft) => flow.nodes.filter(
+  (node) => !flow.nodes.some((candidate) => candidate.parentNodeId === node.id),
+).length;
 const nodesFromFlow = (flow: { steps: Array<{ id: string; productId: string; parentStepId: string | null; branchOrder: number }> }) =>
   flow.steps.map((step, index) => ({
     id: step.id,
@@ -75,9 +79,9 @@ export function NewTestPage({ testId, onNavigate }: { testId?: string; onNavigat
   });
   const autoSave = (draftFlows: FlowDraft[]) => {
     const payload = setupPayload(draftFlows, editingStatus);
-    // Create the database record as soon as the first usable route exists.
-    // Previously, new tests only existed in memory until "Deixar aberto".
-    if (!payload.flows.some((flow) => flow.nodes.length >= 2)) return;
+    // A leaf product (for example, BUCHO or RETÍCULO) is already a complete
+    // one-product route. It does not need a fictitious child just to be saved.
+    if (!payload.flows.some((flow) => flow.nodes.length >= 1)) return;
     const submittedDraftIds = new Set(
       draftFlows
         .filter((flow) => flow.id.startsWith("draft-") && flow.rootProductId && flow.productIds.length)
@@ -163,9 +167,9 @@ export function NewTestPage({ testId, onNavigate }: { testId?: string; onNavigat
   };
   const persist = async () => {
     const numericWeight = activeWeight;
-    if (!flows.some((flow) => flow.rootProductId && flow.productIds.length)) { setError("Adicione ao menos um produto e selecione sua sequência."); return; }
-    if (flows.some((flow) => flow.nodes.length < 2)) { setError("Cada fluxo precisa ter um produto inicial e ao menos uma saída final antes de deixar o teste aberto."); return; }
-    if (flows.some((flow) => numericWeight > 0 && parseDecimal(flow.firstWeight) > numericWeight)) { setError("O peso inicial de um produto não pode superar o peso de entrada informado."); return; }
+    const configuredFlows = flows.filter(isUsableFlow);
+    if (!configuredFlows.length) { setError("Adicione ao menos um produto ao teste."); return; }
+    if (configuredFlows.some((flow) => numericWeight > 0 && parseDecimal(flow.firstWeight) > numericWeight)) { setError("O peso inicial de um produto não pode superar o peso de entrada informado."); return; }
     setSaving(true);
     try {
       await saveQueue.current;
@@ -191,7 +195,7 @@ export function NewTestPage({ testId, onNavigate }: { testId?: string; onNavigat
       return <div className="yield-tree-branch" key={node.id}>
         <div className={`yield-tree-node ${children.length ? "has-children" : "is-leaf"}`}>
           <span className="yield-tree-node__icon"><GitBranch size={16} /></span>
-          <div><small>{parentNodeId ? children.length ? "Transformação" : "Produto final" : "Produto inicial"}</small><strong>{product?.name || "Produto"}</strong></div>
+          <div><small>{parentNodeId ? children.length ? "Transformação" : "Produto final" : children.length ? "Produto inicial" : "Produto final (sem transformação)"}</small><strong>{product?.name || "Produto"}</strong></div>
           {parentNodeId && <button type="button" aria-label={`Remover ${product?.name || "produto"}`} onClick={() => removeBranch(flow.id, node.id)}><X size={14} /></button>}
         </div>
         {availableChildren.length > 0 && <div className="yield-tree-add-actions"><label className="yield-tree-add"><Plus size={14} /><select aria-label={`Adicionar saída de ${product?.name || "produto"}`} value="" onChange={(event) => addBranch(flow.id, node.id, event.target.value)}><option value="">Adicionar saída...</option>{availableChildren.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>{availableChildren.length > 1 && <button type="button" className="yield-tree-add-all" onClick={() => addAllBranches(flow.id, node.id, availableChildren.map((item) => item.id))}><GitBranch size={14} /> Adicionar todas as {availableChildren.length} saídas</button>}</div>}
@@ -221,7 +225,7 @@ export function NewTestPage({ testId, onNavigate }: { testId?: string; onNavigat
       </section>
 
       <section className="form-card product-flows-card">
-        <header><span><PackagePlus size={19} /></span><div><h2>Produtos vinculados</h2><p>{currentTestId ? "As alterações são salvas automaticamente." : "Ao definir a primeira rota completa, o teste será salvo automaticamente."}</p></div><div className={`autosave-state ${autoSaveState}`}><CheckCircle2 size={14} />{autoSaveState === "saving" ? "Salvando..." : currentTestId ? (autoSaveState === "saved" ? "Salvo automaticamente" : "Salvamento automático") : "Aguardando rota completa"}</div></header>
+        <header><span><PackagePlus size={19} /></span><div><h2>Produtos vinculados</h2><p>{currentTestId ? "As alterações são salvas automaticamente." : "Ao selecionar o primeiro produto, o teste será salvo automaticamente."}</p></div><div className={`autosave-state ${autoSaveState}`}><CheckCircle2 size={14} />{autoSaveState === "saving" ? "Salvando..." : currentTestId ? (autoSaveState === "saved" ? "Salvo automaticamente" : "Salvamento automático") : flows.some(isUsableFlow) ? "Rota pronta" : "Aguardando produto"}</div></header>
         <div className="flow-editor-list">{flows.map((flow, flowIndex) => {
           return <article className="flow-editor" key={flow.id}>
             <header><div><span>Produto {flowIndex + 1}</span><strong>{products.find((item) => item.id === flow.rootProductId)?.name || "Selecione o produto principal"}</strong></div>{flows.length > 1 && <button className="icon-button icon-button--danger" onClick={() => removeFlow(flow.id)} aria-label="Remover produto"><Trash2 size={16} /></button>}</header>
@@ -232,7 +236,7 @@ export function NewTestPage({ testId, onNavigate }: { testId?: string; onNavigat
             <div className="route-builder route-builder--tree"><header><div><span>Fluxo de transformação</span><small>Adicione uma ou mais saídas em qualquer produto. Cada caminho pode continuar ou terminar separadamente.</small></div><strong>{flow.nodes.length} produtos</strong></header>
               {flow.nodes.length ? <div className="yield-tree-canvas">{renderBranchTree(flow)}</div> : <div className="route-empty">Selecione primeiro o produto principal acima.</div>}
             </div>
-            <div className="flow-save-row"><span>{flow.nodes.length} produtos · {flow.nodes.filter((node) => !flow.nodes.some((candidate) => candidate.parentNodeId === node.id)).length} saídas finais</span><strong><CheckCircle2 size={14} /> {autoSaveState === "saving" ? "Salvando..." : currentTestId ? "Salvamento automático" : "Aguardando rota completa"}</strong></div>
+            <div className="flow-save-row"><span>{flow.nodes.length} {flow.nodes.length === 1 ? "produto" : "produtos"} · {finalOutputCount(flow)} {finalOutputCount(flow) === 1 ? "saída final" : "saídas finais"}</span><strong><CheckCircle2 size={14} /> {autoSaveState === "saving" ? "Salvando..." : currentTestId ? "Salvamento automático" : isUsableFlow(flow) ? "Rota pronta" : "Aguardando produto"}</strong></div>
           </article>;
         })}</div>
         <button className="add-flow-button" onClick={addFlow}><PackagePlus size={17} /> Adicionar outro produto ao teste</button>
