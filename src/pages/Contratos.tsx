@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDown,
+  ArrowRight,
   ArrowUp,
   ArrowUpDown,
   ArchiveX,
@@ -64,6 +65,7 @@ import {
 } from "@/components/ui/table";
 import {
   type ContractProduct,
+  type ContractModification,
   type ContractEmailModel,
   type ContractProductQueueItem,
   type ContractStock,
@@ -93,6 +95,43 @@ const formatDate = (value: string | null | undefined) => {
   }
   const parsed = new Date(value);
   return Number.isNaN(parsed.getTime()) ? "—" : dateFormatter.format(parsed);
+};
+
+const localDateKey = (value: string | null | undefined) => {
+  if (!value) return "";
+  const dateOnly = String(value).match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (dateOnly) return `${dateOnly[1]}-${dateOnly[2]}-${dateOnly[3]}`;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return `${parsed.getFullYear()}-${String(parsed.getMonth() + 1).padStart(2, "0")}-${String(parsed.getDate()).padStart(2, "0")}`;
+};
+
+const relativeDateKey = (days: number) => {
+  const date = new Date();
+  date.setHours(12, 0, 0, 0);
+  date.setDate(date.getDate() + days);
+  return localDateKey(date.toISOString());
+};
+
+const recentActivityDateOptions = (values: Array<string | null | undefined>) => {
+  const today = relativeDateKey(0);
+  const yesterday = relativeDateKey(-1);
+  const activityDays = Array.from(new Set(values.map(localDateKey).filter(Boolean)))
+    .filter((date) => date !== today && date !== yesterday)
+    .sort((first, second) => second.localeCompare(first))
+    .slice(0, 5);
+  return [today, yesterday, ...activityDays];
+};
+
+const activityDateLabel = (dateKey: string) => {
+  if (dateKey === relativeDateKey(0)) return "Hoje";
+  if (dateKey === relativeDateKey(-1)) return "Ontem";
+  return formatDate(dateKey);
+};
+
+const activityDateDay = (dateKey: string) => {
+  const match = dateKey.match(/^\d{4}-\d{2}-(\d{2})$/);
+  return match ? String(Number(match[1])) : "–";
 };
 
 const productionAgeMonths = (value: string | null | undefined) => {
@@ -799,6 +838,34 @@ export default function Contratos() {
     }
   };
 
+  const transferReservation = async (
+    source: { contract: ExportContract; product: ContractProduct },
+    destination: { contract: ExportContract; product: ContractProduct } | null,
+    weight: number,
+  ) => {
+    const key = `transfer-${source.contract.SEQCONTRATO}-${destination?.contract.SEQCONTRATO ?? "disponivel"}-${source.product.SEQPRODUTO}`;
+    setSaving(key);
+    try {
+      const result = await contractsApi.transferReservation({
+        seqcontrato_origem: source.contract.SEQCONTRATO,
+        seqcontrato_destino: destination?.contract.SEQCONTRATO ?? null,
+        seqproduto: source.product.SEQPRODUTO,
+        peso: weight,
+        versao_origem: source.product.VERSAO_RESERVA ?? null,
+        versao_destino: destination?.product.VERSAO_RESERVA ?? null,
+      });
+      toast.success(result.message);
+      await loadPanel(true, true, true);
+      return true;
+    } catch (error) {
+      toast.error(errorMessage(error));
+      await loadPanel(true, true, true);
+      return false;
+    } finally {
+      setSaving(null);
+    }
+  };
+
   const saveAgedReservation = async (contract: ExportContract, product: ContractProduct) => {
     if (!data?.estoque_6m_configurado) {
       toast.warning("Execute a migração do estoque +6 meses antes de alocar.");
@@ -1338,11 +1405,13 @@ export default function Contratos() {
             reservationInputs={reservationInputs}
             setReservationInputs={setReservationInputs}
             onSaveReservation={saveReservation}
+            onTransferReservation={transferReservation}
             onSaveAgedReservation={saveAgedReservation}
             onSaveTreatment={saveStockTreatment}
             agedConfigured={Boolean(data?.estoque_6m_configurado)}
             lotTreatmentConfigured={Boolean(data?.estoque_lote_acao_configurado)}
             queueConfigured={Boolean(data?.fila_produto_configurada)}
+            opReleaseConfigured={Boolean(data?.op_liberacao_configurada)}
             queueItems={data?.fila_produtos || []}
             onAddQueue={addToProductQueue}
             onMoveQueue={moveProductQueue}
@@ -2098,6 +2167,14 @@ function ContractsOverview({
     .map((product) => ({ contract, product })));
   const validityRows = stock.flatMap((item) => (item.LOTES_REVISAO || [])
     .map((lot) => ({ item, lot })));
+  const olderStockWithDemand = stock
+    .map((item) => ({
+      item,
+      contracts: contracts.filter((contract) => contract.PRODUTOS.some((product) => product.SEQPRODUTO === item.SEQPRODUTO && Number(product.SALDO_CONTRATO || 0) > 0.0005)),
+    }))
+    .filter(({ item, contracts: itemContracts }) => Boolean(item.DTA_PRODUCAO_MAIS_ANTIGA) && itemContracts.length > 0)
+    .sort((first, second) => String(first.item.DTA_PRODUCAO_MAIS_ANTIGA).localeCompare(String(second.item.DTA_PRODUCAO_MAIS_ANTIGA)))
+    .slice(0, 5);
   const priorityContracts = contracts
     .filter((contract) => Boolean(contract.DTA_EMBARQUE_PLANEJADA))
     .sort((first, second) => Number(first.PRAZO_DIAS ?? 9999) - Number(second.PRAZO_DIAS ?? 9999) || contractCoverage(first) - contractCoverage(second))
@@ -2140,7 +2217,26 @@ function ContractsOverview({
       <OverviewMetric icon={ShieldAlert} label="Risco de embarque" value={String(atRisk.length)} tone="red" />
     </section>
 
-    <section className="grid gap-4 2xl:grid-cols-[minmax(0,1.55fr)_minmax(360px,0.8fr)]">
+    <section className="grid gap-4 2xl:grid-cols-[minmax(0,1.15fr)_minmax(420px,0.85fr)]">
+      <RecentInclusionsPanel
+        contracts={contracts}
+        onOpenContract={onOpenContract}
+      />
+      <ContractChangesPanel contracts={contracts} onOpenContract={onOpenContract} />
+    </section>
+
+    <section className="grid gap-4 2xl:grid-cols-[minmax(0,1.35fr)_minmax(390px,0.65fr)]">
+      <OlderStockPanel entries={olderStockWithDemand} onOpenProduct={onOpenProduct} />
+      <AttentionBoard
+        riskCount={atRisk.length}
+        overflowCount={overflowCount}
+        validityCount={validityIssues}
+        decisionCount={decisionProducts.length}
+        onAnalyze={setAnalysis}
+      />
+    </section>
+
+    <section>
       <Card className="overflow-hidden border-[#CBD8E3] shadow-[0_6px_18px_rgba(23,61,110,0.06)]"><CardContent className="p-0">
         <div className="flex items-center justify-between border-b border-[#DCE5ED] px-5 py-4"><div><h2 className="text-lg font-black text-[#102F53]">Contratos prioritários</h2><p className="text-xs text-[#667B90]">Ordenados por prazo e cobertura atual</p></div><Button variant="outline" size="sm" onClick={onOpenContracts} className="border-[#AFC1D1] text-[#174A78]">Ver todos</Button></div>
         <div className="overflow-x-auto"><Table className="min-w-[760px]"><TableHeader className="bg-[#EDF3F7]"><TableRow><SortableTableHead label="Contrato / cliente" sortKey="CONTRATO" sort={prioritySort} onSort={(key) => setPrioritySort((current) => nextTableSort(current, key))} /><SortableTableHead label="Embarque" sortKey="EMBARQUE" sort={prioritySort} onSort={(key) => setPrioritySort((current) => nextTableSort(current, key))} /><SortableTableHead label="Contratado" sortKey="CONTRATADO" sort={prioritySort} onSort={(key) => setPrioritySort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Saldo" sortKey="SALDO" sort={prioritySort} onSort={(key) => setPrioritySort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Cobertura" sortKey="COBERTURA" sort={prioritySort} onSort={(key) => setPrioritySort((current) => nextTableSort(current, key))} className="w-[180px]" /><SortableTableHead label="Situação" sortKey="SITUACAO" sort={prioritySort} onSort={(key) => setPrioritySort((current) => nextTableSort(current, key))} /></TableRow></TableHeader><TableBody>
@@ -2148,12 +2244,6 @@ function ContractsOverview({
         </TableBody></Table></div>
       </CardContent></Card>
 
-      <Card className="border-[#CBD8E3] shadow-[0_6px_18px_rgba(23,61,110,0.06)]"><CardContent className="p-0"><div className="border-b border-[#DCE5ED] px-5 py-4"><h2 className="text-lg font-black text-[#102F53]">Atenções que exigem ação</h2><p className="text-xs text-[#667B90]">Pendências calculadas com os dados atuais</p></div><div className="space-y-2 p-4">
-        <AttentionItem tone="red" title={`${atRisk.length} contrato(s) com risco de embarque`} description="Revise cobertura, produção e data planejada." action="Analisar" onClick={() => setAnalysis("RISK")} />
-        <AttentionItem tone="orange" title={`${overflowCount} produto(s) com transbordo`} description="Há peso acima do limite contratado em uma ou mais origens." action="Analisar" onClick={() => setAnalysis("OVERFLOW")} />
-        <AttentionItem tone="red" title={`${validityIssues} lote(s) exigem revisão`} description="Estoque com mais de seis meses ou data de produção ausente." action="Analisar" onClick={() => setAnalysis("VALIDITY")} />
-        <AttentionItem tone="blue" title={`${decisionProducts.length} produto(s) com decisão possível`} description="Existe demanda contratual ou estoque livre para analisar." action="Analisar" onClick={() => setAnalysis("DECISION")} />
-      </div></CardContent></Card>
     </section>
 
     <Card className="overflow-hidden border-[#CBD8E3] shadow-[0_6px_18px_rgba(23,61,110,0.06)]"><CardContent className="p-0"><div className="border-b border-[#DCE5ED] px-5 py-4"><h2 className="text-lg font-black text-[#102F53]">Produtos que precisam de decisão</h2><p className="text-xs text-[#667B90]">Estoque livre, demanda dos contratos e próximo embarque</p></div><div className="overflow-x-auto"><Table className="min-w-[850px]"><TableHeader className="bg-[#EDF3F7]"><TableRow><SortableTableHead label="SEQPRODUTO" sortKey="PRODUTO" sort={decisionSort} onSort={(key) => setDecisionSort((current) => nextTableSort(current, key))} className="w-[110px]" /><SortableTableHead label="Produto" sortKey="DESCRICAO" sort={decisionSort} onSort={(key) => setDecisionSort((current) => nextTableSort(current, key))} /><SortableTableHead label="Estoque livre" sortKey="LIVRE" sort={decisionSort} onSort={(key) => setDecisionSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Saldo dos contratos" sortKey="SALDO" sort={decisionSort} onSort={(key) => setDecisionSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Próximo embarque" sortKey="EMBARQUE" sort={decisionSort} onSort={(key) => setDecisionSort((current) => nextTableSort(current, key))} /><TableHead className="text-right">Ação</TableHead></TableRow></TableHeader><TableBody>{sortedDecisionProducts.map((item) => <TableRow key={item.SEQPRODUTO}><TableCell className="font-mono text-xs font-black text-[#174A78]">{item.SEQPRODUTO}</TableCell><TableCell className="text-xs font-bold text-[#304D68]">{item.DESCRPRODUTO}</TableCell><TableCell className="text-right text-xs font-black text-emerald-700">{formatKg(item.PESO_LIVRE_VERTICE)}</TableCell><TableCell className="text-right text-xs font-black text-orange-700">{formatKg(item.demand)}</TableCell><TableCell className="text-xs font-bold text-[#526A80]">{formatDate(item.nextShipping)}</TableCell><TableCell className="text-right"><Button type="button" variant="outline" size="sm" onClick={() => onOpenProduct(item.SEQPRODUTO)} className="border-[#8FB1CE] text-[#174A78]"><Boxes className="mr-2 h-3.5 w-3.5" />Analisar e alocar</Button></TableCell></TableRow>)}</TableBody></Table></div></CardContent></Card>
@@ -2164,12 +2254,118 @@ function ContractsOverview({
 
 function OverviewMetric({ icon: Icon, label, value, tone }: { icon: typeof FileSignature; label: string; value: string; tone: "blue" | "green" | "orange" | "red" }) {
   const tones = { blue: "bg-blue-50 text-blue-700", green: "bg-emerald-50 text-emerald-700", orange: "bg-orange-50 text-orange-700", red: "bg-red-50 text-red-700" };
-  return <Card className="border-[#CBD8E3] shadow-[0_5px_16px_rgba(23,61,110,0.06)]"><CardContent className="flex items-center gap-3 p-4"><span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl ${tones[tone]}`}><Icon className="h-6 w-6" /></span><div className="min-w-0"><p className="truncate text-[10px] font-black uppercase tracking-wide text-[#60758A]">{label}</p><p className={`mt-1 truncate text-xl font-black ${tone === "red" ? "text-red-700" : tone === "green" ? "text-emerald-700" : "text-[#102F53]"}`}>{value}</p></div></CardContent></Card>;
+  return <Card className="border-[#CBD8E3] shadow-[0_5px_16px_rgba(23,61,110,0.06)]"><CardContent className="flex min-h-[96px] items-center gap-3 p-4"><span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tones[tone]}`}><Icon className="h-5 w-5" /></span><div className="min-w-0"><p className="truncate text-xs font-black uppercase tracking-wide text-[#60758A]">{label}</p><p className={`mt-1 truncate text-2xl font-black leading-none ${tone === "red" ? "text-red-700" : tone === "green" ? "text-emerald-700" : "text-[#102F53]"}`}>{value}</p></div></CardContent></Card>;
 }
 
-function AttentionItem({ tone, title, description, action, onClick }: { tone: "red" | "orange" | "blue"; title: string; description: string; action: string; onClick: () => void }) {
-  const colors = tone === "red" ? "border-l-red-500 bg-red-50/60" : tone === "orange" ? "border-l-orange-500 bg-orange-50/60" : "border-l-blue-500 bg-blue-50/60";
-  return <div className={`flex items-center gap-3 rounded-lg border border-[#D9E3EB] border-l-4 p-3 ${colors}`}><AlertTriangle className={`h-5 w-5 shrink-0 ${tone === "red" ? "text-red-600" : tone === "orange" ? "text-orange-600" : "text-blue-600"}`} /><div className="min-w-0 flex-1"><p className="text-xs font-black text-[#203F5D]">{title}</p><p className="mt-0.5 text-[10px] font-semibold text-[#6A7E91]">{description}</p></div><Button type="button" size="sm" variant="outline" onClick={onClick} className="h-8 shrink-0 border-[#B6C8D6] bg-white px-2 text-[10px] font-black text-[#174A78]">{action}<ChevronRight className="ml-1 h-3.5 w-3.5" /></Button></div>;
+function ActivityDayDots({ dates, selectedDate, onSelect, countForDate }: { dates: string[]; selectedDate: string; onSelect: (date: string) => void; countForDate: (date: string) => number }) {
+  return <div className="flex items-center gap-1.5" aria-label="Selecionar dia"><span className="mr-1 hidden text-[9px] font-black uppercase tracking-wider text-[#71869A] sm:inline">Dias</span>{dates.map((date) => {
+    const selected = date === selectedDate;
+    const count = countForDate(date);
+    return <button key={date} type="button" onClick={() => onSelect(date)} title={`${activityDateLabel(date)} · ${count} registro(s)`} aria-label={`Mostrar ${activityDateLabel(date)}, ${count} registro(s)`} aria-pressed={selected} className={`relative flex h-9 w-9 items-center justify-center rounded-full border text-[11px] font-black transition ${selected ? "border-[#173D6E] bg-[#173D6E] text-white shadow-sm ring-2 ring-blue-100" : count > 0 ? "border-[#9FB5C8] bg-white text-[#244B70] hover:border-[#245A8D] hover:bg-blue-50" : "border-[#D4DEE7] bg-[#F2F5F7] text-[#9AA8B5]"}`}><span>{activityDateDay(date)}</span>{count > 0 && <span className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ${selected ? "bg-emerald-400" : "bg-[#D15A2A]"}`} />}</button>;
+  })}</div>;
+}
+
+function RecentInclusionsPanel({ contracts, onOpenContract }: { contracts: ExportContract[]; onOpenContract: (contract: ExportContract) => void }) {
+  const [selected, setSelected] = useState<ExportContract | null>(null);
+  const [selectedDate, setSelectedDate] = useState(relativeDateKey(0));
+  const dateOptions = recentActivityDateOptions(contracts.map((contract) => contract.DATA_INCLUSAO_ERP || contract.DTACONTRATO));
+  const filteredContracts = contracts
+    .filter((contract) => localDateKey(contract.DATA_INCLUSAO_ERP || contract.DTACONTRATO) === selectedDate)
+    .sort((first, second) => String(second.DATA_INCLUSAO_ERP || second.DTACONTRATO || "").localeCompare(String(first.DATA_INCLUSAO_ERP || first.DTACONTRATO || "")));
+  const countForDate = (date: string) => contracts.filter((contract) => localDateKey(contract.DATA_INCLUSAO_ERP || contract.DTACONTRATO) === date).length;
+  return <><Card className="overflow-hidden border-[#BFCFDC] shadow-[0_6px_18px_rgba(23,61,110,0.06)]"><CardContent className="p-0">
+    <div className="flex flex-col gap-3 border-b border-[#DCE5ED] bg-[#F7F9FB] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+      <div><h2 className="flex items-center gap-2 text-base font-black text-[#102F53]"><CalendarDays className="h-5 w-5 text-[#245A8D]" />Contratos incluídos recentemente</h2><p className="mt-1 text-[11px] font-semibold text-[#667B90]">{activityDateLabel(selectedDate)} · {filteredContracts.length} contrato(s) incluído(s).</p></div>
+      <ActivityDayDots dates={dateOptions} selectedDate={selectedDate} onSelect={setSelectedDate} countForDate={countForDate} />
+    </div>
+    <div className="max-h-[310px] overflow-auto">
+      {filteredContracts.length === 0 ? <EmptyOverviewState label={`Nenhum contrato incluído em ${activityDateLabel(selectedDate).toLowerCase()}.`} /> : filteredContracts.map((contract) => {
+        const inclusionDate = contract.DATA_INCLUSAO_ERP || contract.DTACONTRATO;
+        return <button key={contract.SEQCONTRATO} type="button" onClick={() => setSelected(contract)} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-4 border-b border-[#E2E9EF] px-5 py-4 text-left transition last:border-b-0 hover:bg-[#EDF4F9]">
+          <span className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="font-mono text-xl font-black leading-none text-[#15508A]">{contract.NROCONTRATO}</span><span className="rounded bg-[#E6EDF3] px-2 py-1 text-[9px] font-black uppercase text-[#405D79]">{activityDateLabel(selectedDate)}</span></span></span>
+          <span className="shrink-0 text-right"><span className="block text-xs font-black text-[#173D6E]">{formatDate(inclusionDate)}</span><span className="mt-1 block text-[10px] font-bold text-[#71869A]">Ver informações <ChevronRight className="ml-1 inline h-3.5 w-3.5" /></span></span>
+        </button>;
+      })}
+    </div>
+  </CardContent></Card>
+  <ContractQuickInfoDialog contract={selected} mode="INCLUSAO" onClose={() => setSelected(null)} onOpenContract={(contract) => { setSelected(null); onOpenContract(contract); }} />
+  </>;
+}
+
+function ContractChangesPanel({ contracts, onOpenContract }: { contracts: ExportContract[]; onOpenContract: (contract: ExportContract) => void }) {
+  const [selected, setSelected] = useState<ExportContract | null>(null);
+  const [selectedDate, setSelectedDate] = useState(relativeDateKey(0));
+  const allChanges = contracts.flatMap((contract) => contract.MODIFICACOES_RECENTES || contract.MODIFICACOES_HOJE || []);
+  const dateOptions = recentActivityDateOptions(allChanges.map((change) => change.DATA_HORA));
+  const changesForContract = (contract: ExportContract, date: string) => (contract.MODIFICACOES_RECENTES || contract.MODIFICACOES_HOJE || [])
+    .filter((change) => localDateKey(change.DATA_HORA) === date);
+  const filteredContracts = contracts
+    .map((contract) => ({ contract, changes: changesForContract(contract, selectedDate) }))
+    .filter(({ changes }) => changes.length > 0)
+    .sort((first, second) => String(second.changes[0]?.DATA_HORA || "").localeCompare(String(first.changes[0]?.DATA_HORA || "")));
+  const countForDate = (date: string) => allChanges.filter((change) => localDateKey(change.DATA_HORA) === date).length;
+  const selectContract = (contract: ExportContract, changes: ContractModification[]) => setSelected({
+    ...contract,
+    MODIFICACOES_HOJE: changes,
+    QTD_MODIFICACOES_HOJE: changes.length,
+    DATA_ULTIMA_MODIFICACAO: changes[0]?.DATA_HORA || null,
+  });
+  return <><Card className="overflow-hidden border-[#BFCFDC] shadow-[0_6px_18px_rgba(23,61,110,0.06)]"><CardContent className="p-0">
+    <div className="flex flex-col gap-3 border-b border-[#DCE5ED] bg-[#F7F9FB] px-5 py-4 sm:flex-row sm:items-center sm:justify-between"><div><h2 className="flex items-center gap-2 text-base font-black text-[#102F53]"><RefreshCw className="h-5 w-5 text-[#245A8D]" />Alterações de contratos</h2><p className="mt-1 text-[11px] font-semibold text-[#667B90]">{activityDateLabel(selectedDate)} · {filteredContracts.length} contrato(s) · {countForDate(selectedDate)} alteração(ões).</p></div><ActivityDayDots dates={dateOptions} selectedDate={selectedDate} onSelect={setSelectedDate} countForDate={countForDate} /></div>
+    <div className="max-h-[310px] overflow-auto">
+      {filteredContracts.length === 0 ? <EmptyOverviewState label={`Nenhuma alteração de peso ou produto em ${activityDateLabel(selectedDate).toLowerCase()}.`} /> : filteredContracts.map(({ contract, changes }) => <button key={contract.SEQCONTRATO} type="button" onClick={() => selectContract(contract, changes)} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-4 border-b border-[#E2E9EF] px-5 py-4 text-left transition last:border-b-0 hover:bg-[#EDF4F9]">
+        <span className="font-mono text-xl font-black leading-none text-[#15508A]">{contract.NROCONTRATO}</span>
+        <span className="shrink-0 text-right"><span className="block text-xs font-black text-[#173D6E]">{changes.length} alteração(ões)</span><span className="mt-1 block text-[10px] font-bold text-[#71869A]">{formatDateTime(changes[0]?.DATA_HORA)} <ChevronRight className="ml-1 inline h-3.5 w-3.5" /></span></span>
+      </button>)}
+    </div>
+  </CardContent></Card>
+  <ContractQuickInfoDialog contract={selected} mode="ALTERACAO" changeDate={selectedDate} onClose={() => setSelected(null)} onOpenContract={(contract) => { setSelected(null); onOpenContract(contract); }} />
+  </>;
+}
+
+function ContractQuickInfoDialog({ contract, mode, changeDate, onClose, onOpenContract }: { contract: ExportContract | null; mode: "INCLUSAO" | "ALTERACAO"; changeDate?: string; onClose: () => void; onOpenContract: (contract: ExportContract) => void }) {
+  const changeLabel = (category: string) => category === "PESO_ALTERADO" ? "Peso alterado" : category === "PRODUTO_ADICIONADO" ? "Produto incluído" : category === "PRODUTO_REMOVIDO" ? "Produto retirado" : "Código do produto alterado";
+  if (!contract) return null;
+  const inclusionDate = contract.DATA_INCLUSAO_ERP || contract.DTACONTRATO;
+  return <Dialog open onOpenChange={(open) => !open && onClose()}><DialogContent className="max-w-2xl border-[#AFC1D1]"><DialogHeader><DialogTitle className="font-mono text-2xl font-black text-[#15508A]">Contrato {contract.NROCONTRATO}</DialogTitle><DialogDescription className="text-sm font-semibold text-[#526A80]">{contract.NOMERAZAO}</DialogDescription></DialogHeader>
+    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4"><QuickInfo label="Incluído em" value={formatDateTime(inclusionDate)} /><QuickInfo label="Usuário da inclusão" value={contract.USUARIO_INCLUSAO_ERP || "Não informado"} /><QuickInfo label="Peso contratado" value={formatKg(contract.PESO_TOTAL)} /><QuickInfo label="Embarque" value={formatDate(contract.DTA_EMBARQUE_PLANEJADA || contract.DTA_EMBARQUE_ERP)} /></div>
+    {mode === "ALTERACAO" && <div className="mt-2"><div className="mb-2 flex items-center justify-between"><h3 className="text-sm font-black text-[#102F53]">Alterações registradas em {changeDate ? activityDateLabel(changeDate).toLowerCase() : "hoje"}</h3><span className="rounded-full bg-[#173D6E] px-2.5 py-1 text-[10px] font-black text-white">{contract.QTD_MODIFICACOES_HOJE || 0}</span></div><div className="max-h-[320px] space-y-2 overflow-auto">{(contract.MODIFICACOES_HOJE || []).map((change) => <div key={change.SEQOCORRENCIA} className="rounded-xl border border-[#D4E0E9] bg-[#F8FAFC] p-3"><div className="flex flex-wrap items-center justify-between gap-2"><span className="rounded-full bg-[#E4EDF5] px-2 py-1 text-[9px] font-black uppercase text-[#244B70]">{changeLabel(change.CATEGORIA)}</span><span className="text-[10px] font-black text-[#526A80]">{formatDateTime(change.DATA_HORA)}</span></div><p className="mt-2 text-xs font-semibold leading-5 text-[#405D79]">{change.RESUMO}</p><p className="mt-1 text-[9px] font-bold text-[#7890A5]">{change.USUARIO || "Usuário não informado"}{change.SEQPRODUTO ? ` · Produto ${change.SEQPRODUTO}` : ""}</p></div>)}</div></div>}
+    <div className="mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><Button type="button" variant="outline" onClick={onClose}>Fechar</Button><Button type="button" onClick={() => onOpenContract(contract)} className="bg-[#173D6E] text-white hover:bg-[#102F53]">Abrir contrato completo</Button></div>
+  </DialogContent></Dialog>;
+}
+
+function QuickInfo({ label, value }: { label: string; value: string }) {
+  return <div className="rounded-xl border border-[#D4E0E9] bg-[#F8FAFC] p-3"><p className="text-[9px] font-black uppercase tracking-wide text-[#71869A]">{label}</p><p className="mt-1 break-words text-sm font-black text-[#173D6E]">{value}</p></div>;
+}
+
+function OlderStockPanel({ entries, onOpenProduct }: { entries: Array<{ item: ContractStock; contracts: ExportContract[] }>; onOpenProduct: (productId: number) => void }) {
+  return <Card className="overflow-hidden border-[#BFCFDC] shadow-[0_6px_18px_rgba(23,61,110,0.06)]"><CardContent className="p-0">
+    <div className="flex items-center justify-between gap-3 border-b border-[#DCE5ED] bg-[#F7F9FB] px-5 py-4"><div><h2 className="flex items-center gap-2 text-base font-black text-[#102F53]"><Clock3 className="h-5 w-5 text-[#8A5B12]" />Estoque antigo com contrato ativo</h2><p className="mt-1 text-[11px] font-semibold text-[#667B90]">Produtos que devem ser priorizados na alocação.</p></div><span className="rounded-full bg-[#694B20] px-3 py-1.5 text-[10px] font-black text-white">{entries.length} produtos</span></div>
+    {entries.length === 0 ? <EmptyOverviewState label="Nenhum produto antigo com demanda ativa." /> : <div className="overflow-x-auto"><Table className="min-w-[720px]"><TableHeader className="bg-[#EDF3F7]"><TableRow><TableHead>Produto</TableHead><TableHead>Produção mais antiga</TableHead><TableHead>Idade</TableHead><TableHead className="text-right">Estoque livre</TableHead><TableHead className="text-center">Contratos com saldo</TableHead><TableHead className="w-12" /></TableRow></TableHeader><TableBody>{entries.map(({ item, contracts: itemContracts }, index) => {
+      const age = productionAgeMonths(item.DTA_PRODUCAO_MAIS_ANTIGA);
+      return <TableRow key={item.SEQPRODUTO} className={index === 0 ? "bg-[#FFF8E8] hover:bg-[#FFF3D2]" : "hover:bg-[#F7FAFC]"}><TableCell><button type="button" onClick={() => onOpenProduct(item.SEQPRODUTO)} className="text-left"><span className="font-mono text-xs font-black text-[#15508A]">{item.SEQPRODUTO}</span><span className="mt-1 block max-w-[300px] truncate text-[10px] font-bold text-[#405D79]">{item.DESCRPRODUTO}</span></button></TableCell><TableCell className="text-[11px] font-black text-[#405D79]">{formatDate(item.DTA_PRODUCAO_MAIS_ANTIGA)}</TableCell><TableCell><span className={`rounded-full px-2 py-1 text-[9px] font-black ${Number(age || 0) >= 6 ? "bg-[#F5E3BF] text-[#6D490B]" : "bg-[#E6EDF3] text-[#405D79]"}`}>{age == null ? "Sem data" : `${age} mês(es)`}</span></TableCell><TableCell className="text-right text-xs font-black text-[#173D6E]">{formatKg(item.PESO_LIVRE_VERTICE)}</TableCell><TableCell className="text-center"><span className="inline-flex min-w-8 justify-center rounded-lg bg-[#E7EEF5] px-2 py-1 text-[10px] font-black text-[#173D6E]">{itemContracts.length}</span></TableCell><TableCell><button type="button" onClick={() => onOpenProduct(item.SEQPRODUTO)} className="rounded-lg p-2 text-[#245A8D] hover:bg-[#E6EFF7]" aria-label={`Abrir produto ${item.SEQPRODUTO}`}><ChevronRight className="h-4 w-4" /></button></TableCell></TableRow>;
+    })}</TableBody></Table></div>}
+  </CardContent></Card>;
+}
+
+type OverviewAnalysis = "RISK" | "OVERFLOW" | "VALIDITY" | "DECISION";
+
+function AttentionBoard({ riskCount, overflowCount, validityCount, decisionCount, onAnalyze }: { riskCount: number; overflowCount: number; validityCount: number; decisionCount: number; onAnalyze: (analysis: OverviewAnalysis) => void }) {
+  return <Card className="overflow-hidden border-[#BFCFDC] shadow-[0_6px_18px_rgba(23,61,110,0.06)]"><CardContent className="p-0"><div className="border-b border-[#DCE5ED] bg-[#F7F9FB] px-5 py-4"><h2 className="flex items-center gap-2 text-base font-black text-[#102F53]"><ShieldAlert className="h-5 w-5 text-[#A01932]" />Atenções operacionais</h2><p className="mt-1 text-[11px] font-semibold text-[#667B90]">Organizadas por impacto para orientar a próxima ação.</p></div><div className="grid gap-2 p-3 sm:grid-cols-2 2xl:grid-cols-1">
+    <AttentionBoardItem count={riskCount} severity="Crítico" title="Risco de embarque" description="Prazo de produção alcança ou ultrapassa o embarque." tone="critical" onClick={() => onAnalyze("RISK")} />
+    <AttentionBoardItem count={overflowCount} severity="Atenção" title="Peso acima do contrato" description="Produtos com alocação superior ao limite contratado." tone="warning" onClick={() => onAnalyze("OVERFLOW")} />
+    <AttentionBoardItem count={validityCount} severity="Atenção" title="Lotes para revisar" description="Validade, idade ou rastreabilidade exigem decisão." tone="warning" onClick={() => onAnalyze("VALIDITY")} />
+    <AttentionBoardItem count={decisionCount} severity="Operacional" title="Produtos com decisão possível" description="Há estoque livre ou demanda aguardando tratamento." tone="info" onClick={() => onAnalyze("DECISION")} />
+  </div></CardContent></Card>;
+}
+
+function AttentionBoardItem({ count, severity, title, description, tone, onClick }: { count: number; severity: string; title: string; description: string; tone: "critical" | "warning" | "info"; onClick: () => void }) {
+  const styles = tone === "critical" ? { panel: "border-[#E6B8C0] bg-[#FFF5F6]", count: "bg-[#A01932] text-white", label: "text-[#8B1830]" } : tone === "warning" ? { panel: "border-[#DEC99F] bg-[#FFFBF2]", count: "bg-[#795714] text-white", label: "text-[#6D5017]" } : { panel: "border-[#B7CADB] bg-[#F5F9FC]", count: "bg-[#244B70] text-white", label: "text-[#365B7E]" };
+  return <button type="button" onClick={onClick} className={`group grid grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-3 rounded-xl border p-3 text-left transition hover:-translate-y-0.5 hover:shadow-sm ${styles.panel}`}><span className={`flex h-12 w-12 items-center justify-center rounded-xl text-lg font-black ${styles.count}`}>{count}</span><span className="min-w-0"><span className={`text-[8px] font-black uppercase tracking-[0.12em] ${styles.label}`}>{count === 0 ? "Sem pendência" : severity}</span><span className="mt-0.5 block text-xs font-black text-[#203F5D]">{title}</span><span className="mt-0.5 block text-[9px] font-semibold leading-4 text-[#6A7E91]">{description}</span></span><ChevronRight className="h-4 w-4 text-[#6E8498] transition group-hover:translate-x-0.5" /></button>;
+}
+
+function EmptyOverviewState({ label }: { label: string }) {
+  return <div className="m-4 rounded-xl border border-dashed border-[#C8D5E0] bg-[#FAFCFD] px-4 py-8 text-center text-[11px] font-semibold text-[#71869A]">{label}</div>;
 }
 
 function ContractsHistoryPanel({ contracts }: { contracts: ExportContract[] }) {
@@ -2348,11 +2544,13 @@ interface StockAllocationWorkspaceProps {
   reservationInputs: Record<string, string>;
   setReservationInputs: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   onSaveReservation: (contract: ExportContract, product: ContractProduct, fallbackWeight?: number, inputMode?: ReservationInputMode) => Promise<void>;
+  onTransferReservation: (source: { contract: ExportContract; product: ContractProduct }, destination: { contract: ExportContract; product: ContractProduct } | null, weight: number) => Promise<boolean>;
   onSaveAgedReservation: (contract: ExportContract, product: ContractProduct) => Promise<void>;
   onSaveTreatment: (item: ContractStock, changes: { situacao?: "SEPARADO" | "DISPONIVEL" | "REPROCESSO"; data_reprocesso?: string | null; sem_venda?: boolean }) => Promise<void>;
   agedConfigured: boolean;
   lotTreatmentConfigured: boolean;
   queueConfigured: boolean;
+  opReleaseConfigured: boolean;
   queueItems: ContractProductQueueItem[];
   onAddQueue: (productId: number, contractId: number) => Promise<void>;
   onMoveQueue: (item: ContractProductQueueItem, direction: "CIMA" | "BAIXO") => Promise<void>;
@@ -2392,11 +2590,13 @@ function StockAllocationWorkspace({
   reservationInputs,
   setReservationInputs,
   onSaveReservation,
+  onTransferReservation,
   onSaveAgedReservation,
   onSaveTreatment,
   agedConfigured,
   lotTreatmentConfigured,
   queueConfigured,
+  opReleaseConfigured,
   queueItems,
   onAddQueue,
   onMoveQueue,
@@ -2701,6 +2901,7 @@ function StockAllocationWorkspace({
     {selectedStock && <AcceptedOldStockNotice stock={selectedStock} saving={lotSaving} onReverse={(lot) => saveLotTreatment(selectedStock, lot, "SEPARADO")} />}
     <ModernStockOperationsLayout
     section={allocationView === "MAIS_6_MESES" ? "DISPONIVEIS" : allocationView}
+    onNavigateSection={onNavigateSection}
     stock={stock}
     selectedStock={selectedStock}
     selectedContracts={selectedContracts}
@@ -2729,6 +2930,7 @@ function StockAllocationWorkspace({
     reservationInputs={reservationInputs}
     setReservationInputs={setReservationInputs}
     onSaveReservation={onSaveReservation}
+    onTransferReservation={onTransferReservation}
     onSaveTreatment={onSaveTreatment}
     stockTreatmentConfigured={agedConfigured}
     onSaveLotTreatment={saveLotTreatment}
@@ -2740,6 +2942,7 @@ function StockAllocationWorkspace({
     }}
       lotSaving={lotSaving}
     queueConfigured={queueConfigured}
+    opReleaseConfigured={opReleaseConfigured}
     queueItems={queueItems}
     onAddQueue={onAddQueue}
     onMoveQueue={onMoveQueue}
@@ -3121,6 +3324,7 @@ function AcceptedOldStockNotice({ stock, saving, onReverse }: { stock: ContractS
 
 interface ModernStockOperationsLayoutProps {
   section: "DISPONIVEIS" | "ALOCADOS" | "REVISAR_DATAS";
+  onNavigateSection: (section: "DISPONIVEIS" | "ALOCADOS" | "REVISAR_DATAS") => void;
   stock: ContractStock[];
   selectedStock: ContractStock | null;
   selectedContracts: Array<{ contract: ExportContract; product: ContractProduct }>;
@@ -3149,6 +3353,7 @@ interface ModernStockOperationsLayoutProps {
   reservationInputs: Record<string, string>;
   setReservationInputs: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   onSaveReservation: (contract: ExportContract, product: ContractProduct, fallbackWeight?: number, inputMode?: ReservationInputMode) => Promise<void>;
+  onTransferReservation: (source: { contract: ExportContract; product: ContractProduct }, destination: { contract: ExportContract; product: ContractProduct } | null, weight: number) => Promise<boolean>;
   onSaveTreatment: StockAllocationWorkspaceProps["onSaveTreatment"];
   stockTreatmentConfigured: boolean;
   onSaveLotTreatment: (item: ContractStock, lot: ContractStockLot, decision: "SEPARADO" | "DISPONIVEL" | "REPROCESSO" | "ALOCAR", reprocessDateOverride?: string, targetContractId?: number, targetWeight?: number) => Promise<void>;
@@ -3156,6 +3361,7 @@ interface ModernStockOperationsLayoutProps {
   onReviewProduct: (productId: number) => void;
   lotSaving: string | null;
   queueConfigured: boolean;
+  opReleaseConfigured: boolean;
   queueItems: ContractProductQueueItem[];
   onAddQueue: (productId: number, contractId: number) => Promise<void>;
   onMoveQueue: (item: ContractProductQueueItem, direction: "CIMA" | "BAIXO") => Promise<void>;
@@ -3164,6 +3370,7 @@ interface ModernStockOperationsLayoutProps {
 
 function ModernStockOperationsLayout({
   section,
+  onNavigateSection,
   stock,
   selectedStock,
   selectedContracts,
@@ -3192,6 +3399,7 @@ function ModernStockOperationsLayout({
   reservationInputs,
   setReservationInputs,
   onSaveReservation,
+  onTransferReservation,
   onSaveTreatment,
   stockTreatmentConfigured,
   onSaveLotTreatment,
@@ -3199,6 +3407,7 @@ function ModernStockOperationsLayout({
   onReviewProduct,
   lotSaving,
   queueConfigured,
+  opReleaseConfigured,
   queueItems,
   onAddQueue,
   onMoveQueue,
@@ -3206,6 +3415,7 @@ function ModernStockOperationsLayout({
 }: ModernStockOperationsLayoutProps) {
   const [selectedCandidateKey, setSelectedCandidateKey] = useState("");
   const [selectedAllocatedKey, setSelectedAllocatedKey] = useState("");
+  const [reallocationOpen, setReallocationOpen] = useState(false);
   const [selectedReviewKey, setSelectedReviewKey] = useState("");
   const [selectedReviewKeys, setSelectedReviewKeys] = useState<Set<string>>(new Set());
   const [bulkReviewDecision, setBulkReviewDecision] = useState<"" | "SEPARADO" | "DISPONIVEL" | "REPROCESSO">("");
@@ -3218,7 +3428,7 @@ function ModernStockOperationsLayout({
   const [availableDestinationFilter, setAvailableDestinationFilter] = useState<"TODOS" | "SEM_DESTINO" | "SALDO_INSUFICIENTE">("TODOS");
   const [lotSort, setLotSort] = useState<TableSortState<"DATA" | "PESO" | "SITUACAO">>({ key: "DATA", direction: "asc" });
   const [candidateSort, setCandidateSort] = useState<TableSortState<"CONTRATO" | "CLIENTE" | "EMBARQUE" | "SALDO" | "ELEGIVEL">>({ key: "EMBARQUE", direction: "asc" });
-  const [allocatedSort, setAllocatedSort] = useState<TableSortState<"PRODUTO" | "CONTRATO" | "CONTRATADO" | "EXPEDIDO" | "OP" | "PEDIDO" | "MANUAL" | "MOVIMENTACAO" | "TOTAL" | "ATENDIDO" | "SALDO" | "SITUACAO">>({ key: "CONTRATO", direction: "asc" });
+  const [allocatedSort, setAllocatedSort] = useState<TableSortState<"PRODUTO" | "CONTRATO" | "CONTRATADO" | "EXPEDIDO" | "OP" | "PEDIDO" | "MANUAL" | "TOTAL" | "ATENDIDO" | "SALDO" | "SITUACAO">>({ key: "CONTRATO", direction: "asc" });
   const [reviewSort, setReviewSort] = useState<TableSortState<"PRODUTO" | "LOTE" | "DATA" | "MESES" | "PESO" | "CONTRATOS" | "MOTIVO">>({ key: "DATA", direction: "asc" });
   const [reviewDecisionFilter, setReviewDecisionFilter] = useState<ReviewDecisionFilterValue>("TODOS");
   const [reviewAgeFrom, setReviewAgeFrom] = useState("6");
@@ -3356,6 +3566,13 @@ function ModernStockOperationsLayout({
         && Number(item.PESO_LIVRE_VERTICE || 0) > eligibleBalance + 0.0005,
       )
     : stockRowsForMode;
+  const filteredAvailableTotals = filteredAvailableStockRows.reduce((totals, { item }) => ({
+    available: totals.available + Number(item.PESODISPONIVEL || 0),
+    today: totals.today + Number(item.PESO_PRODUCAO_HOJE || 0),
+    order: totals.order + Number(item.PESO_ATRELADO_ORDEM || 0),
+    manual: totals.manual + Number(item.PESO_RESERVADO_VERTICE || 0),
+    free: totals.free + Number(item.PESO_LIVRE_VERTICE || 0),
+  }), { available: 0, today: 0, order: 0, manual: 0, free: 0 });
   const sortedLots = [...(selectedStock?.LOTES_ALOCAVEIS || selectedStock?.LOTES_LIVRES || [])].sort((first, second) => {
     const value = (lot: ContractStockLot) => ({ DATA: lot.DTAPRODUCAO, PESO: Number(lot.PESO_LIVRE_ESTIMADO || 0), SITUACAO: lot.SITUACAO_VALIDADE });
     return compareTableValues(value(first)[lotSort.key], value(second)[lotSort.key], lotSort.direction);
@@ -3379,7 +3596,6 @@ function ModernStockOperationsLayout({
       OP: Number(product.PESO_ATRELADO_ORDEM || 0),
       PEDIDO: Number(product.PESO_RESERVADO_PEDIDO_LIQUIDO ?? product.PESO_RESERVADO_PEDIDO ?? 0),
       MANUAL: Number(product.PESO_RESERVADO_MANUAL || 0),
-      MOVIMENTACAO: allocationDetailDate(latestManualAllocationDetail(product)) || "",
       TOTAL: Number(product.PESO_ATRELADO_TOTAL || 0),
       ATENDIDO: Number(product.PESO_EXPEDIDO || 0) + Number(product.PESO_ATRELADO_TOTAL || 0),
       SALDO: Number(product.SALDO_CONTRATO || 0),
@@ -3454,8 +3670,9 @@ function ModernStockOperationsLayout({
   if (section === "DISPONIVEIS") {
     return <div className="space-y-4">
       {!selectedStock ? <>
-        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5"><OverviewMetric icon={Weight} label="Estoque físico ERP" value={formatKg(totalErpStock)} tone="blue" /><OverviewMetric icon={Factory} label="Protegido por OP" value={formatKg(totalOrderStock)} tone="blue" /><OverviewMetric icon={LockKeyhole} label="Reservado em pedido" value={formatKg(totalOrderReservation)} tone="blue" /><OverviewMetric icon={Boxes} label="Estoque realmente livre" value={formatKg(totalFreeStock)} tone="green" /><OverviewMetric icon={ShieldAlert} label="Lotes em revisão" value={String(validityAlertCount)} tone={validityAlertCount > 0 ? "red" : "green"} /></section>
-        <Card className="overflow-hidden border-[#CBD8E3] shadow-sm"><CardContent className="p-0"><WorkspaceToolbar title={stockMode === "SEM_VENDA" ? "Estoque sem venda" : "Produtos disponíveis para alocação"} description={stockMode === "SEM_VENDA" ? "Revise os produtos sem destino comercial e direcione-os quando surgir um contrato com saldo." : "Selecione um produto para comparar os contratos candidatos."} search={search} onSearchChange={onSearchChange} syncing={syncing} onSync={onSync} actions={<div className="flex gap-2"><div className="grid h-10 grid-cols-2 overflow-hidden rounded-md border border-[#AFC1D1] bg-white shadow-sm"><button type="button" aria-pressed={stockMode === "ALOCACAO"} onClick={() => { setStockMode("ALOCACAO"); onSelectProduct(null); }} className={`min-w-[150px] px-3 text-[10px] font-black transition ${stockMode === "ALOCACAO" ? "bg-[#173D6E] text-white" : "bg-white text-[#304D68] hover:bg-[#F1F5F8]"}`}>Alocação de estoque</button><button type="button" aria-pressed={stockMode === "SEM_VENDA"} onClick={() => { setStockMode("SEM_VENDA"); onSelectProduct(null); }} className={`min-w-[150px] border-l border-[#AFC1D1] px-3 text-[10px] font-black transition ${stockMode === "SEM_VENDA" ? "bg-[#173D6E] text-white" : "bg-white text-[#304D68] hover:bg-[#F1F5F8]"}`}>Estoque sem venda ({availableStockRows.filter(({ item }) => item.SEM_VENDA).length})</button></div></div>} /><div className="flex flex-wrap items-center gap-2 border-y border-[#DCE5ED] bg-[#F8FAFC] px-4 py-3"><span className="mr-1 flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-[#526A80]"><SlidersHorizontal className="h-3.5 w-3.5" />Destino do estoque</span><button type="button" onClick={() => setAvailableDestinationFilter("TODOS")} className={`rounded-full border px-3 py-1.5 text-[10px] font-black transition ${availableDestinationFilter === "TODOS" ? "border-[#173D6E] bg-[#173D6E] text-white" : "border-[#B9CAD8] bg-white text-[#405D79] hover:bg-blue-50"}`}>Todos ({stockRowsForMode.length})</button><button type="button" onClick={() => setAvailableDestinationFilter("SEM_DESTINO")} className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[10px] font-black transition ${availableDestinationFilter === "SEM_DESTINO" ? "border-amber-600 bg-amber-600 text-white" : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"}`}><AlertTriangle className="h-3.5 w-3.5" />Sem contrato com saldo ({noDestinationCount})</button><button type="button" onClick={() => setAvailableDestinationFilter("SALDO_INSUFICIENTE")} className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[10px] font-black transition ${availableDestinationFilter === "SALDO_INSUFICIENTE" ? "border-orange-900 bg-orange-900 text-white" : "border-orange-700 bg-orange-100 text-orange-950 hover:bg-orange-200"}`}><AlertTriangle className="h-3.5 w-3.5" />Saldo insuficiente ({insufficientBalanceCount})</button></div><div className="max-h-[66vh] overflow-auto"><Table><TableHeader className="sticky top-0 z-10 bg-[#EDF3F7]"><TableRow><SortableTableHead label="Produto" sortKey="PRODUTO" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} /><SortableTableHead label="Descrição" sortKey="DESCRICAO" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} /><SortableTableHead label="Estoque físico" sortKey="ESTOQUE" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="OP" sortKey="OP" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Manual" sortKey="MANUAL" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Livre" sortKey="LIVRE" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Contratos com saldo" sortKey="CONTRATOS" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="center" /><TableHead className="text-right">Ação</TableHead></TableRow></TableHeader><TableBody>{filteredAvailableStockRows.length === 0 ? <TableRow><TableCell colSpan={8} className="h-28 text-center text-sm font-semibold text-[#667B90]">Nenhum produto encontrado para este filtro.</TableCell></TableRow> : filteredAvailableStockRows.map(({ item, relatedContractCount, eligibleContractCount, eligibleBalance }) => <AvailableStockRows key={item.SEQPRODUTO} item={item} candidateCount={eligibleContractCount} relatedContractCount={relatedContractCount} eligibleBalance={eligibleBalance} onSelect={onSelectProduct} saving={saving === `stock-treatment-${item.SEQPRODUTO}`} canSaveSemVenda={stockTreatmentConfigured} onToggleSemVenda={() => onSaveTreatment(item, { sem_venda: !item.SEM_VENDA })} />)}</TableBody></Table></div></CardContent></Card>
+        <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5"><OverviewMetric icon={Weight} label="Estoque sem produção de hoje" value={formatKg(totalErpStock)} tone="blue" /><OverviewMetric icon={Factory} label="Protegido por OP" value={formatKg(totalOrderStock)} tone="blue" /><OverviewMetric icon={LockKeyhole} label="Reservado em pedido" value={formatKg(totalOrderReservation)} tone="blue" /><OverviewMetric icon={Boxes} label="Estoque realmente livre" value={formatKg(totalFreeStock)} tone="green" /><OverviewMetric icon={ShieldAlert} label="Lotes em revisão" value={String(validityAlertCount)} tone={validityAlertCount > 0 ? "red" : "green"} /></section>
+        <Card className="overflow-hidden border-[#CBD8E3] shadow-sm"><CardContent className="p-0"><WorkspaceToolbar title={stockMode === "SEM_VENDA" ? "Estoque sem venda" : "Produtos disponíveis para alocação"} description={stockMode === "SEM_VENDA" ? "Revise os produtos sem destino comercial e direcione-os quando surgir um contrato com saldo." : "Clique em uma linha para consultar lotes e datas de produção. A produção de hoje não entra no saldo disponível."} search={search} onSearchChange={onSearchChange} syncing={syncing} onSync={onSync} actions={<div className="flex gap-2"><div className="grid h-10 grid-cols-2 overflow-hidden rounded-md border border-[#AFC1D1] bg-white shadow-sm"><button type="button" aria-pressed={stockMode === "ALOCACAO"} onClick={() => { setStockMode("ALOCACAO"); onSelectProduct(null); }} className={`min-w-[150px] px-3 text-[10px] font-black transition ${stockMode === "ALOCACAO" ? "bg-[#173D6E] text-white" : "bg-white text-[#304D68] hover:bg-[#F1F5F8]"}`}>Alocação de estoque</button><button type="button" aria-pressed={stockMode === "SEM_VENDA"} onClick={() => { setStockMode("SEM_VENDA"); onSelectProduct(null); }} className={`min-w-[150px] border-l border-[#AFC1D1] px-3 text-[10px] font-black transition ${stockMode === "SEM_VENDA" ? "bg-[#173D6E] text-white" : "bg-white text-[#304D68] hover:bg-[#F1F5F8]"}`}>Estoque sem venda ({availableStockRows.filter(({ item }) => item.SEM_VENDA).length})</button></div></div>} /><div className="flex flex-wrap items-center gap-2 border-y border-[#DCE5ED] bg-[#F8FAFC] px-4 py-3"><span className="mr-1 flex items-center gap-1.5 text-[10px] font-black uppercase tracking-wider text-[#526A80]"><SlidersHorizontal className="h-3.5 w-3.5" />Destino do estoque</span><button type="button" onClick={() => setAvailableDestinationFilter("TODOS")} className={`rounded-full border px-3 py-1.5 text-[10px] font-black transition ${availableDestinationFilter === "TODOS" ? "border-[#173D6E] bg-[#173D6E] text-white" : "border-[#B9CAD8] bg-white text-[#405D79] hover:bg-blue-50"}`}>Todos ({stockRowsForMode.length})</button><button type="button" onClick={() => setAvailableDestinationFilter("SEM_DESTINO")} className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[10px] font-black transition ${availableDestinationFilter === "SEM_DESTINO" ? "border-amber-600 bg-amber-600 text-white" : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"}`}><AlertTriangle className="h-3.5 w-3.5" />Sem contrato com saldo ({noDestinationCount})</button><button type="button" onClick={() => setAvailableDestinationFilter("SALDO_INSUFICIENTE")} className={`flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-[10px] font-black transition ${availableDestinationFilter === "SALDO_INSUFICIENTE" ? "border-orange-900 bg-orange-900 text-white" : "border-orange-700 bg-orange-100 text-orange-950 hover:bg-orange-200"}`}><AlertTriangle className="h-3.5 w-3.5" />Saldo insuficiente ({insufficientBalanceCount})</button></div><div className="max-h-[66vh] overflow-auto"><Table className="min-w-[1080px]"><TableHeader className="sticky top-0 z-10 bg-[#EDF3F7]"><TableRow><SortableTableHead label="Produto" sortKey="PRODUTO" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} /><SortableTableHead label="Descrição" sortKey="DESCRICAO" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} /><SortableTableHead label="Disponível sem hoje" sortKey="ESTOQUE" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><TableHead className="text-right">Produção de hoje</TableHead><SortableTableHead label="OP" sortKey="OP" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Manual" sortKey="MANUAL" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Livre" sortKey="LIVRE" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="right" /><SortableTableHead label="Contratos com saldo" sortKey="CONTRATOS" sort={availableSort} onSort={(key) => setAvailableSort((current) => nextTableSort(current, key))} align="center" /><TableHead className="text-right">Ação</TableHead></TableRow></TableHeader><TableBody>{filteredAvailableStockRows.length === 0 ? <TableRow><TableCell colSpan={9} className="h-28 text-center text-sm font-semibold text-[#667B90]">Nenhum produto encontrado para este filtro.</TableCell></TableRow> : filteredAvailableStockRows.map(({ item, relatedContractCount, eligibleContractCount, eligibleBalance }) => <AvailableStockRows key={item.SEQPRODUTO} item={item} candidateCount={eligibleContractCount} relatedContractCount={relatedContractCount} eligibleBalance={eligibleBalance} onSelect={onSelectProduct} saving={saving === `stock-treatment-${item.SEQPRODUTO}`} canSaveSemVenda={stockTreatmentConfigured} onToggleSemVenda={() => onSaveTreatment(item, { sem_venda: !item.SEM_VENDA })} />)}</TableBody></Table></div></CardContent></Card>
+        {filteredAvailableStockRows.length > 0 && <section className="grid gap-2 rounded-xl border border-[#B9CAD8] bg-[#E7EEF5] p-3 sm:grid-cols-2 xl:grid-cols-5"><AllocationSummary label="Disponível sem hoje" value={filteredAvailableTotals.available} /><AllocationSummary label="Produção de hoje (fora)" value={filteredAvailableTotals.today} className="border-orange-300 bg-orange-50 text-orange-900" /><AllocationSummary label="Protegido por OP" value={filteredAvailableTotals.order} /><AllocationSummary label="Manual" value={filteredAvailableTotals.manual} /><AllocationSummary label={`Livre · ${filteredAvailableStockRows.length} produto(s)`} value={filteredAvailableTotals.free} className="border-emerald-200 bg-emerald-50 text-emerald-800" /></section>}
       </> : <div className="grid min-w-0 gap-3 xl:grid-cols-[minmax(250px,0.68fr)_minmax(400px,1.18fr)_minmax(285px,0.78fr)]">
         <ProductAllocationQueue
           product={selectedStock}
@@ -3497,7 +3714,7 @@ function ModernStockOperationsLayout({
           <OverviewMetric icon={Boxes} label="Estoque livre global" value={formatKg(totalFreeStock)} tone="green" />
         </section>
         <WorkspaceToolbar title="Alocações por produto e contrato" description="Expedição e reservas são exibidas separadamente; somente a parcela manual é editável." search={search} onSearchChange={onSearchChange} syncing={syncing} onSync={onSync} />
-        <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_370px]">
+        <div className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
           <Card className="min-w-0 overflow-hidden border-[#CBD8E3]">
             <CardContent className="p-0">
               <div
@@ -3506,10 +3723,10 @@ function ModernStockOperationsLayout({
                 className="h-5 overflow-x-auto overflow-y-hidden border-b border-[#DCE5ED] bg-[#F7F9FB]"
                 aria-label="Rolagem horizontal da tabela de alocações"
               >
-                <div className="h-px w-[1360px]" />
+                <div className="h-px w-[1180px]" />
               </div>
               <div className="max-h-[68vh] overflow-x-hidden overflow-y-auto">
-                <Table containerRef={allocatedTableScrollRef} onContainerScroll={() => syncAllocatedHorizontalScroll("table")} containerClassName="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" className="min-w-[1360px] text-[10px] [&_td]:p-2 [&_th]:h-9 [&_th]:px-2">
+                <Table containerRef={allocatedTableScrollRef} onContainerScroll={() => syncAllocatedHorizontalScroll("table")} containerClassName="[scrollbar-width:none] [&::-webkit-scrollbar]:hidden" className="min-w-[1180px] text-[10px] [&_td]:p-2 [&_th]:h-9 [&_th]:px-2">
                   <TableHeader className="sticky top-0 z-10 bg-[#EDF3F7]">
                     <TableRow>
                       <SortableTableHead label="Produto" sortKey="PRODUTO" sort={allocatedSort} onSort={(key) => setAllocatedSort((current) => nextTableSort(current, key))} />
@@ -3519,7 +3736,6 @@ function ModernStockOperationsLayout({
                       <SortableTableHead label="OP" sortKey="OP" sort={allocatedSort} onSort={(key) => setAllocatedSort((current) => nextTableSort(current, key))} align="right" />
                       <SortableTableHead label="Pedido líquido" sortKey="PEDIDO" sort={allocatedSort} onSort={(key) => setAllocatedSort((current) => nextTableSort(current, key))} align="right" />
                       <SortableTableHead label="Manual" sortKey="MANUAL" sort={allocatedSort} onSort={(key) => setAllocatedSort((current) => nextTableSort(current, key))} align="right" />
-                      <SortableTableHead label="Última movimentação" sortKey="MOVIMENTACAO" sort={allocatedSort} onSort={(key) => setAllocatedSort((current) => nextTableSort(current, key))} />
                       <SortableTableHead label="Ainda reservado" sortKey="TOTAL" sort={allocatedSort} onSort={(key) => setAllocatedSort((current) => nextTableSort(current, key))} align="right" />
                       <SortableTableHead label="Total atendido" sortKey="ATENDIDO" sort={allocatedSort} onSort={(key) => setAllocatedSort((current) => nextTableSort(current, key))} align="right" />
                       <SortableTableHead label="Saldo" sortKey="SALDO" sort={allocatedSort} onSort={(key) => setAllocatedSort((current) => nextTableSort(current, key))} align="right" />
@@ -3530,8 +3746,6 @@ function ModernStockOperationsLayout({
                     {sortedAllocated.map(({ contract, product }) => {
                       const key = candidateKey(contract.SEQCONTRATO, product.SEQPRODUTO);
                       const totalAttended = Number(product.PESO_EXPEDIDO || 0) + Number(product.PESO_ATRELADO_TOTAL || 0);
-                      const lastManualMovement = latestManualAllocationDetail(product);
-                      const lastManualMovementDate = allocationDetailDate(lastManualMovement);
                       return (
                         <TableRow key={key} onClick={() => setSelectedAllocatedKey(key)} className={`cursor-pointer ${key === selectedAllocatedKey ? "bg-blue-50 ring-1 ring-inset ring-blue-200" : "hover:bg-[#F7FAFC]"}`}>
                           <TableCell><p className="font-mono text-xs font-black text-blue-700">{product.SEQPRODUTO}</p><p className="text-[10px] font-bold text-[#526A80]">{product.DESCRICAO}</p></TableCell>
@@ -3541,16 +3755,6 @@ function ModernStockOperationsLayout({
                           <NumberCell value={product.PESO_ATRELADO_ORDEM} />
                           <NumberCell value={product.PESO_RESERVADO_PEDIDO_LIQUIDO ?? product.PESO_RESERVADO_PEDIDO} />
                           <TableCell className="text-right text-xs font-black text-amber-700">{formatKg(product.PESO_RESERVADO_MANUAL)}</TableCell>
-                          <TableCell>
-                            {lastManualMovementDate ? (
-                              <div className="inline-flex min-w-[145px] items-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-2 py-1.5 text-blue-800" title={`Última movimentação manual${lastManualMovement?.USUARIO ? ` por ${lastManualMovement.USUARIO}` : ""}`}>
-                                <Clock3 className="h-3.5 w-3.5 shrink-0" />
-                                <div><p className="text-[10px] font-black leading-tight">{formatDateTime(lastManualMovementDate)}</p><p className="mt-0.5 max-w-[120px] truncate text-[9px] font-semibold text-blue-600">{lastManualMovement?.USUARIO || "Operador não informado"}</p></div>
-                              </div>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[9px] font-black uppercase text-slate-500" title="Esta linha possui somente vínculos do ERP, sem movimentação manual registrada no Vértice."><LockKeyhole className="h-3 w-3" />Somente ERP</span>
-                            )}
-                          </TableCell>
                           <NumberCell value={product.PESO_ATRELADO_TOTAL} />
                           <TableCell className="text-right text-xs font-black text-[#173D6E]">{formatKg(totalAttended)}</TableCell>
                           <TableCell className="text-right text-xs font-black text-emerald-700">{formatKg(product.SALDO_CONTRATO)}</TableCell>
@@ -3564,8 +3768,16 @@ function ModernStockOperationsLayout({
               {selectedAllocated && Number(selectedAllocated.product.PESO_TRANSBORDADO || 0) > 0 && <div className="m-4 rounded-lg border border-orange-200 bg-orange-50 p-3 text-xs font-semibold text-orange-900"><AlertTriangle className="mr-2 inline h-4 w-4" />Transbordo identificado: {formatKg(selectedAllocated.product.PESO_TRANSBORDADO)} acima do contratado. Somente a parcela manual pode ser corrigida aqui.</div>}
             </CardContent>
           </Card>
-          <ManualAllocationEditor allocation={selectedAllocated} totalFreeStock={totalFreeStock} configured={configured} saving={saving} reservationInputs={reservationInputs} setReservationInputs={setReservationInputs} onSave={onSaveReservation} onReviewDates={selectedAllocated ? () => onReviewProduct(selectedAllocated.product.SEQPRODUTO) : undefined} />
+          <AllocatedSelectionSummary allocation={selectedAllocated} totalFreeStock={totalFreeStock} onMove={() => setReallocationOpen(true)} />
         </div>
+        <StockReallocationDialog
+          open={reallocationOpen}
+          onOpenChange={setReallocationOpen}
+          initialSource={selectedAllocated}
+          contracts={contracts}
+          saving={Boolean(saving)}
+          onConfirm={onTransferReservation}
+        />
       </div>
     );
   }
@@ -3668,8 +3880,154 @@ function ModernStockOperationsLayout({
   </div>;
 }
 
+function StockReallocationDialog({
+  open,
+  onOpenChange,
+  initialSource,
+  contracts,
+  saving,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  initialSource: { contract: ExportContract; product: ContractProduct } | null;
+  contracts: ExportContract[];
+  saving: boolean;
+  onConfirm: ModernStockOperationsLayoutProps["onTransferReservation"];
+}) {
+  const [sourceKey, setSourceKey] = useState("");
+  const [destinationId, setDestinationId] = useState<number | null>(null);
+  const [destinationMode, setDestinationMode] = useState<"CONTRATO" | "DISPONIVEL">("CONTRATO");
+  const [weight, setWeight] = useState("");
+  const [destinationSearch, setDestinationSearch] = useState("");
+  const productId = initialSource?.product.SEQPRODUTO ?? null;
+  const productDescription = initialSource?.product.DESCRICAO || "";
+
+  const entries = useMemo(() => {
+    if (productId == null) return [];
+    return contracts.flatMap((contract) => contract.PRODUTOS
+      .filter((product) => product.SEQPRODUTO === productId)
+      .map((product) => ({ contract, product })));
+  }, [contracts, productId]);
+  const sourceOptions = entries.filter(({ product }) => Number(product.PESO_RESERVADO_MANUAL || 0) > 0.0005);
+  const source = sourceOptions.find(({ contract, product }) => `${contract.SEQCONTRATO}-${product.SEQPRODUTO}` === sourceKey) || initialSource;
+  const destinationOptions = entries
+    .filter(({ contract, product }) => contract.SEQCONTRATO !== source?.contract.SEQCONTRATO && Number(product.SALDO_CONTRATO || 0) > 0.0005)
+    .filter(({ contract }) => {
+      const query = destinationSearch.trim().toLocaleLowerCase("pt-BR");
+      return !query || contract.NROCONTRATO.toLocaleLowerCase("pt-BR").includes(query) || contract.NOMERAZAO.toLocaleLowerCase("pt-BR").includes(query);
+    })
+    .sort((first, second) => String(first.contract.DTA_EMBARQUE_PLANEJADA || first.contract.DTA_EMBARQUE_ERP || "9999").localeCompare(String(second.contract.DTA_EMBARQUE_PLANEJADA || second.contract.DTA_EMBARQUE_ERP || "9999")));
+  const destination = entries.find(({ contract }) => contract.SEQCONTRATO === destinationId) || null;
+  const availableAtSource = Math.max(0, Number(source?.product.PESO_RESERVADO_MANUAL || 0));
+  const destinationBalance = Math.max(0, Number(destination?.product.SALDO_CONTRATO || 0));
+  const releaseToStock = destinationMode === "DISPONIVEL";
+  const maximum = releaseToStock ? availableAtSource : Math.min(availableAtSource, destinationBalance);
+  const numericWeight = Math.max(0, Number(String(weight).replace(",", ".")) || 0);
+  const validWeight = numericWeight > 0 && numericWeight <= maximum + 0.0005;
+
+  useEffect(() => {
+    if (!open || !initialSource) return;
+    setSourceKey(`${initialSource.contract.SEQCONTRATO}-${initialSource.product.SEQPRODUTO}`);
+    setDestinationId(null);
+    setDestinationMode("CONTRATO");
+    setWeight("");
+    setDestinationSearch("");
+  }, [open, initialSource?.contract.SEQCONTRATO, initialSource?.product.SEQPRODUTO]);
+
+  const chooseSource = (entry: { contract: ExportContract; product: ContractProduct }) => {
+    setSourceKey(`${entry.contract.SEQCONTRATO}-${entry.product.SEQPRODUTO}`);
+    setDestinationId(null);
+    setWeight("");
+  };
+  const chooseDestination = (entry: { contract: ExportContract; product: ContractProduct }) => {
+    setDestinationMode("CONTRATO");
+    setDestinationId(entry.contract.SEQCONTRATO);
+    setWeight(allocationInputValue(Math.min(Number(source?.product.PESO_RESERVADO_MANUAL || 0), Number(entry.product.SALDO_CONTRATO || 0))));
+  };
+  const chooseAvailableStock = () => {
+    setDestinationMode("DISPONIVEL");
+    setDestinationId(null);
+    setWeight(allocationInputValue(availableAtSource));
+  };
+  const applyPercentage = (percentage: number) => setWeight(allocationInputValue(maximum * percentage));
+  const confirm = async () => {
+    if (!source || (!releaseToStock && !destination) || !validWeight) return;
+    const success = await onConfirm(source, releaseToStock ? null : destination, Math.min(maximum, numericWeight));
+    if (success) onOpenChange(false);
+  };
+
+  return <Dialog open={open} onOpenChange={(next) => !saving && onOpenChange(next)}>
+    <DialogContent className="max-h-[94vh] max-w-[96vw] overflow-hidden border-[#B8CBD9] p-0 lg:max-w-5xl">
+      <DialogHeader className="border-b border-[#D7E2EA] bg-[linear-gradient(135deg,#F4F8FB_0%,#E8F1F7_100%)] px-5 py-4 pr-12">
+        <DialogTitle className="flex items-center gap-3 text-xl text-[#102F53]"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#173D6E] text-white"><ArrowRight className="h-5 w-5" /></span>Movimentar parcela manual</DialogTitle>
+        <DialogDescription>Transfira para outro contrato ou devolva o peso ao estoque disponível, sem alterar OP, pedido ou expedição.</DialogDescription>
+      </DialogHeader>
+      <div className="max-h-[calc(94vh-106px)] overflow-y-auto p-4 sm:p-5">
+        {!initialSource ? <div className="rounded-xl border border-dashed border-[#B8CBD9] p-10 text-center text-sm font-bold text-[#60758A]">Selecione uma alocação antes de abrir a realocação.</div> : <div className="space-y-4">
+          <div className="flex flex-col gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div><p className="text-[9px] font-black uppercase tracking-[0.18em] text-blue-700">Produto que será realocado</p><p className="mt-1 font-mono text-lg font-black text-[#173D6E]">{productId}</p><p className="text-sm font-bold text-[#304D68]">{productDescription}</p></div>
+            <div className="rounded-lg border border-blue-200 bg-white px-4 py-2 text-right"><p className="text-[9px] font-black uppercase text-[#71869A]">A operação não altera</p><p className="mt-1 text-xs font-black text-[#173D6E]">o estoque total do produto</p></div>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,0.9fr)_48px_minmax(0,1.1fr)]">
+            <section className="min-w-0 overflow-hidden rounded-xl border border-[#C7D6E1] bg-white">
+              <div className="border-b border-[#DCE5ED] bg-[#F4F7FA] px-4 py-3"><p className="text-[9px] font-black uppercase tracking-[0.16em] text-[#647A8F]">1. De onde retirar</p><h3 className="mt-1 text-base font-black text-[#102F53]">Contrato de origem</h3></div>
+              <div className="max-h-64 space-y-2 overflow-y-auto p-3">
+                {sourceOptions.map((entry) => {
+                  const key = `${entry.contract.SEQCONTRATO}-${entry.product.SEQPRODUTO}`;
+                  const selected = key === sourceKey;
+                  return <button key={key} type="button" onClick={() => chooseSource(entry)} className={`w-full rounded-xl border p-3 text-left transition ${selected ? "border-[#1D65A1] bg-[#EAF3FA] ring-2 ring-blue-100" : "border-[#D5E0E9] bg-white hover:border-[#8FB1CE] hover:bg-[#F7FAFC]"}`}>
+                    <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="font-mono text-sm font-black text-[#173D6E]">{entry.contract.NROCONTRATO}</p><p className="mt-1 truncate text-[10px] font-bold text-[#60758A]" title={entry.contract.NOMERAZAO}>{entry.contract.NOMERAZAO}</p></div><span className={`mt-1 h-4 w-4 shrink-0 rounded-full border-2 ${selected ? "border-[#1D65A1] bg-[#1D65A1] ring-2 ring-blue-100" : "border-[#AFC1D1]"}`} /></div>
+                    <div className="mt-3 flex items-end justify-between border-t border-[#DCE5ED] pt-2"><span className="text-[9px] font-black uppercase text-[#71869A]">Manual disponível</span><strong className="text-base font-black text-amber-700">{formatKg(entry.product.PESO_RESERVADO_MANUAL)}</strong></div>
+                  </button>;
+                })}
+              </div>
+            </section>
+
+            <div className="hidden items-center justify-center lg:flex"><span className="flex h-10 w-10 items-center justify-center rounded-full border border-[#AFC4D6] bg-[#EAF1F6] text-[#173D6E]"><ArrowRight className="h-5 w-5" /></span></div>
+
+            <section className="min-w-0 overflow-hidden rounded-xl border border-[#C7D6E1] bg-white">
+              <div className="border-b border-[#DCE5ED] bg-[#F4F7FA] px-4 py-3">
+                <p className="text-[9px] font-black uppercase tracking-[0.16em] text-[#647A8F]">2. Para onde direcionar</p>
+                <div className="mt-2 grid grid-cols-2 overflow-hidden rounded-lg border border-[#AFC4D6] bg-white p-1">
+                  <button type="button" onClick={() => { setDestinationMode("CONTRATO"); setDestinationId(null); setWeight(""); }} className={`rounded-md px-3 py-2 text-xs font-black transition ${!releaseToStock ? "bg-[#173D6E] text-white shadow-sm" : "text-[#405D79] hover:bg-[#EDF3F7]"}`}><FileSignature className="mr-1.5 inline h-3.5 w-3.5" />Outro contrato</button>
+                  <button type="button" onClick={chooseAvailableStock} className={`rounded-md px-3 py-2 text-xs font-black transition ${releaseToStock ? "bg-emerald-700 text-white shadow-sm" : "text-[#405D79] hover:bg-emerald-50"}`}><Boxes className="mr-1.5 inline h-3.5 w-3.5" />Deixar disponível</button>
+                </div>
+                {!releaseToStock && <div className="relative mt-3"><Search className="absolute left-3 top-2.5 h-4 w-4 text-[#8396A9]" /><Input value={destinationSearch} onChange={(event) => setDestinationSearch(event.target.value)} className="bg-white pl-9" placeholder="Pesquisar contrato ou cliente" /></div>}
+              </div>
+              {releaseToStock ? <div className="m-3 rounded-xl border border-emerald-300 bg-emerald-50 p-4">
+                <div className="flex items-start gap-3"><span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-700 text-white"><Boxes className="h-4 w-4" /></span><div><h3 className="text-sm font-black text-emerald-900">Voltar para o estoque livre</h3><p className="mt-1 text-xs font-semibold leading-5 text-emerald-800">O peso será retirado da parcela manual do contrato de origem e ficará disponível para uma alocação futura.</p></div></div>
+              </div> : <div className="max-h-64 space-y-2 overflow-y-auto p-3">
+                {destinationOptions.length === 0 ? <div className="rounded-lg border border-dashed border-[#C7D6E1] p-7 text-center text-xs font-bold text-[#667B90]">Nenhum outro contrato com saldo para este produto.</div> : destinationOptions.map((entry) => {
+                  const selected = entry.contract.SEQCONTRATO === destinationId;
+                  return <button key={entry.contract.SEQCONTRATO} type="button" onClick={() => chooseDestination(entry)} className={`w-full rounded-xl border p-3 text-left transition ${selected ? "border-[#1D65A1] bg-[#EAF3FA] ring-2 ring-blue-100" : "border-[#D5E0E9] bg-white hover:border-[#8FB1CE] hover:bg-[#F7FAFC]"}`}>
+                    <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="font-mono text-sm font-black text-[#173D6E]">{entry.contract.NROCONTRATO}</p><p className="mt-1 truncate text-[10px] font-bold text-[#60758A]" title={entry.contract.NOMERAZAO}>{entry.contract.NOMERAZAO}</p><p className="mt-1 text-[9px] font-semibold text-[#71869A]">Embarque: {formatDate(entry.contract.DTA_EMBARQUE_PLANEJADA || entry.contract.DTA_EMBARQUE_ERP)}</p></div><span className={`mt-1 h-4 w-4 shrink-0 rounded-full border-2 ${selected ? "border-[#1D65A1] bg-[#1D65A1] ring-2 ring-blue-100" : "border-[#AFC1D1]"}`} /></div>
+                    <div className="mt-3 grid grid-cols-2 gap-2 border-t border-[#DCE5ED] pt-2"><div><span className="text-[9px] font-black uppercase text-[#71869A]">Saldo pendente</span><p className="text-sm font-black text-emerald-700">{formatKg(entry.product.SALDO_CONTRATO)}</p></div><div className="text-right"><span className="text-[9px] font-black uppercase text-[#71869A]">Manual atual</span><p className="text-sm font-black text-[#173D6E]">{formatKg(entry.product.PESO_RESERVADO_MANUAL)}</p></div></div>
+                  </button>;
+                })}
+              </div>}
+            </section>
+          </div>
+
+          <section className={`rounded-xl border p-4 ${destination || releaseToStock ? "border-[#9DBBD2] bg-[#F4F8FB]" : "border-dashed border-[#C7D6E1] bg-[#FAFBFC]"}`}>
+            <div className="flex flex-col gap-4 lg:flex-row lg:items-end">
+              <div className="min-w-0 flex-1"><p className="text-[9px] font-black uppercase tracking-[0.16em] text-[#647A8F]">3. Quantidade da movimentação</p><label className="mt-2 block text-xs font-black text-[#173D6E]">Peso a {releaseToStock ? "deixar disponível" : "realocar"} (kg)</label><Input type="number" min="0.001" max={maximum || undefined} step="0.001" value={weight} disabled={(!destination && !releaseToStock) || saving} onChange={(event) => setWeight(event.target.value)} className={`mt-1 h-12 text-lg font-black ${weight && !validWeight ? "border-red-500 bg-red-50 text-red-800" : "border-[#9DBBD2] bg-white text-[#173D6E]"}`} placeholder="0,000" /><p className={`mt-1 text-[10px] font-bold ${weight && !validWeight ? "text-red-700" : "text-[#667B90]"}`}>{destination || releaseToStock ? `Máximo permitido: ${formatKg(maximum)}.` : "Escolha outro contrato ou a opção Deixar disponível."}</p></div>
+              <div className="grid grid-cols-4 gap-2 lg:w-[360px]">{[[0.25, "25%"], [0.5, "50%"], [0.75, "75%"], [1, "Tudo"]].map(([value, label]) => <button key={String(label)} type="button" disabled={(!destination && !releaseToStock) || saving} onClick={() => applyPercentage(Number(value))} className="h-10 rounded-lg border border-[#AFC4D6] bg-white text-xs font-black text-[#174A78] hover:bg-blue-50 disabled:opacity-40">{label}</button>)}</div>
+            </div>
+            {source && (destination || releaseToStock) && <div className="mt-4 grid gap-2 border-t border-[#D7E2EA] pt-4 sm:grid-cols-[1fr_auto_1fr] sm:items-center"><div className="rounded-lg border border-amber-200 bg-amber-50 p-3"><p className="text-[9px] font-black uppercase text-amber-800">Origem após movimentar</p><p className="mt-1 font-mono text-xs font-black text-[#173D6E]">{source.contract.NROCONTRATO}</p><p className="mt-1 text-lg font-black text-amber-800">{formatKg(Math.max(0, availableAtSource - numericWeight))}</p></div><ArrowRight className="mx-auto hidden h-5 w-5 text-[#526A80] sm:block" /><div className={`rounded-lg border p-3 ${releaseToStock ? "border-emerald-200 bg-emerald-50" : "border-blue-200 bg-blue-50"}`}><p className={`text-[9px] font-black uppercase ${releaseToStock ? "text-emerald-700" : "text-blue-700"}`}>{releaseToStock ? "Voltará ao estoque livre" : "Destino após transferir"}</p><p className="mt-1 font-mono text-xs font-black text-[#173D6E]">{releaseToStock ? "DISPONÍVEL" : destination?.contract.NROCONTRATO}</p><p className={`mt-1 text-lg font-black ${releaseToStock ? "text-emerald-800" : "text-blue-800"}`}>{formatKg(releaseToStock ? numericWeight : Number(destination?.product.PESO_RESERVADO_MANUAL || 0) + numericWeight)}</p></div></div>}
+          </section>
+
+          <div className="flex flex-col-reverse gap-2 border-t border-[#DCE5ED] pt-4 sm:flex-row sm:justify-end"><Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)} className="h-11 sm:min-w-32">Cancelar</Button><Button type="button" disabled={!source || (!destination && !releaseToStock) || !validWeight || saving} onClick={() => void confirm()} className={`h-11 px-6 font-black text-white sm:min-w-56 ${releaseToStock ? "bg-emerald-700 hover:bg-emerald-800" : "bg-[#173D6E] hover:bg-[#102F53]"}`}>{saving ? <><RefreshCw className="mr-2 h-4 w-4 animate-spin" />Salvando...</> : <><CheckCircle2 className="mr-2 h-4 w-4" />{releaseToStock ? "Confirmar disponibilidade" : "Confirmar realocação"}</>}</Button></div>
+        </div>}
+      </div>
+    </DialogContent>
+  </Dialog>;
+}
+
 function AvailableStockRows({ item, candidateCount, relatedContractCount, eligibleBalance, onSelect, saving, canSaveSemVenda, onToggleSemVenda }: { item: ContractStock; candidateCount: number; relatedContractCount: number; eligibleBalance: number; onSelect: (productId: number | null) => void; saving: boolean; canSaveSemVenda: boolean; onToggleSemVenda: () => Promise<void> }) {
   const [destinationAlertOpen, setDestinationAlertOpen] = useState(false);
+  const [stockDetailsOpen, setStockDetailsOpen] = useState(false);
   const oldReleased = releasedOldStockWeight(item);
   const totalFree = Math.max(0, Number(item.PESO_LIVRE_VERTICE || 0));
   const regularFree = Math.max(0, totalFree - oldReleased);
@@ -3689,19 +4047,25 @@ function AvailableStockRows({ item, candidateCount, relatedContractCount, eligib
       ? "bg-amber-50/60 hover:bg-amber-50"
       : "";
 
-  const action = (label = "Analisar e alocar") => <TableCell className="text-right"><div className="flex items-center justify-end gap-1.5"><Button type="button" variant="outline" size="sm" disabled={!canSaveSemVenda || saving} onClick={() => void onToggleSemVenda()} className={item.SEM_VENDA ? "border-slate-400 bg-slate-100 px-2 text-[10px] font-black text-slate-800 hover:bg-slate-200" : "border-orange-300 bg-orange-50 px-2 text-[10px] font-black text-orange-900 hover:bg-orange-100"} title={item.SEM_VENDA ? "Retirar este produto do estoque sem venda" : "Direcionar este produto para o estoque sem venda"}><ArchiveX className={`mr-1 h-3.5 w-3.5 ${saving ? "animate-pulse" : ""}`} />{saving ? "Salvando..." : item.SEM_VENDA ? "Retirar sem venda" : "Sem venda"}</Button><Button variant="outline" size="sm" onClick={() => onSelect(item.SEQPRODUTO)} className="border-[#8FB1CE] text-[#174A78]"><Boxes className="mr-2 h-3.5 w-3.5" />{label}</Button></div></TableCell>;
+  const action = (label = "Analisar e alocar") => <TableCell className="text-right" onClick={(event) => event.stopPropagation()}><div className="flex items-center justify-end gap-1.5"><Button type="button" variant="outline" size="sm" disabled={!canSaveSemVenda || saving} onClick={() => void onToggleSemVenda()} className={item.SEM_VENDA ? "border-slate-400 bg-slate-100 px-2 text-[10px] font-black text-slate-800 hover:bg-slate-200" : "border-orange-300 bg-orange-50 px-2 text-[10px] font-black text-orange-900 hover:bg-orange-100"} title={item.SEM_VENDA ? "Retirar este produto do estoque sem venda" : "Direcionar este produto para o estoque sem venda"}><ArchiveX className={`mr-1 h-3.5 w-3.5 ${saving ? "animate-pulse" : ""}`} />{saving ? "Salvando..." : item.SEM_VENDA ? "Retirar sem venda" : "Sem venda"}</Button><Button variant="outline" size="sm" onClick={() => onSelect(item.SEQPRODUTO)} className="border-[#8FB1CE] text-[#174A78]"><Boxes className="mr-2 h-3.5 w-3.5" />{label}</Button></div></TableCell>;
   const allocationCells = <><NumberCell value={item.PESO_ATRELADO_ORDEM} /><NumberCell value={item.PESO_RESERVADO_VERTICE} /></>;
+  const todayProductionCell = <TableCell className="text-right">
+    {Number(item.PESO_PRODUCAO_HOJE || 0) > 0 ? <><p className="text-xs font-black text-[#8A3D10]">{formatKg(item.PESO_PRODUCAO_HOJE)}</p><p className="mt-0.5 text-[9px] font-bold text-[#A65320]">{formatDate(item.DTA_PRODUCAO_HOJE)} · fora da alocação</p></> : <span className="text-xs font-semibold text-[#9AA8B5]">—</span>}
+  </TableCell>;
   const description = (badge?: "REGULAR" | "ANTIGO") => <TableCell><div className="flex min-w-0 items-center gap-2">{hasDestinationAlert && <button type="button" onClick={(event) => { event.stopPropagation(); setDestinationAlertOpen(true); }} className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full border shadow-sm transition ${alertButtonClass}`} title={hasInsufficientBalance ? "Contratos com saldo insuficiente para o estoque livre" : "Estoque livre sem contrato com saldo"} aria-label={`Explicar a situação comercial do produto ${item.SEQPRODUTO}`}><AlertTriangle className="h-4 w-4" /></button>}<p className="min-w-0 truncate text-xs font-bold text-[#304D68]" title={item.DESCRPRODUTO}>{item.DESCRPRODUTO}</p></div>{badge === "REGULAR" && <span className="mt-1 inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[8px] font-black uppercase text-emerald-700">Estoque regular</span>}{badge === "ANTIGO" && <span className="mt-1 inline-flex rounded-full border border-orange-300 bg-white px-2 py-0.5 text-[8px] font-black uppercase text-orange-800">Produto antigo liberado</span>}{!badge && hasOldReleased && <span className="ml-2 inline-flex rounded-full border border-orange-300 bg-orange-50 px-2 py-1 text-[9px] font-black uppercase text-orange-800">Produto antigo liberado</span>}</TableCell>;
   const destinationDialog = <Dialog open={destinationAlertOpen} onOpenChange={setDestinationAlertOpen}><DialogContent className={`max-w-lg ${hasInsufficientBalance ? "border-orange-700" : "border-amber-300"}`}><DialogHeader><DialogTitle className={`flex items-center gap-2 ${hasInsufficientBalance ? "text-orange-950" : "text-amber-900"}`}><AlertTriangle className="h-5 w-5" />{hasInsufficientBalance ? "Saldo dos contratos insuficiente" : "Estoque livre sem contrato com saldo"}</DialogTitle><DialogDescription>Produto {item.SEQPRODUTO} · {item.DESCRPRODUTO}</DialogDescription></DialogHeader><div className="space-y-3"><div className="grid grid-cols-2 gap-2"><AllocationSummary label="Estoque realmente livre" value={totalFree} className="border-emerald-200 bg-emerald-50 text-emerald-800" /><AllocationSummary label={hasInsufficientBalance ? "Peso que ficará sem venda" : "Peso sem destino"} value={hasInsufficientBalance ? uncoveredWeight : totalFree} className={hasInsufficientBalance ? "border-orange-700 bg-orange-100 text-orange-950" : "border-amber-200 bg-amber-50 text-amber-900"} /></div>{hasInsufficientBalance ? <div className="rounded-lg border border-orange-700 bg-orange-100 p-4 text-sm font-semibold leading-6 text-orange-950">Existem {candidateCount} contrato(s) com saldo, somando {formatKg(eligibleBalance)}. Como o estoque livre é de {formatKg(totalFree)}, ainda sobrarão {formatKg(uncoveredWeight)} sem venda após atender todos esses contratos.</div> : <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm font-semibold leading-6 text-amber-950">{relatedContractCount === 0 ? "Este produto não aparece em nenhum contrato ativo. Por isso, o estoque livre ainda não possui um destino para alocação." : `Este produto aparece em ${relatedContractCount} contrato(s), mas todos estão sem saldo pendente. O estoque só poderá ser alocado quando existir um contrato ativo com saldo para este produto.`}</div>}</div><div className="flex justify-end"><Button type="button" onClick={() => setDestinationAlertOpen(false)} className="bg-[#173D6E] text-white hover:bg-[#102F53]">Entendi</Button></div></DialogContent></Dialog>;
+  const detailLots = [...(item.LOTES_LIVRES || item.LOTES_ESTOQUE || [])].sort((first, second) => String(first.DTAPRODUCAO || "9999").localeCompare(String(second.DTAPRODUCAO || "9999")));
+  const stockDetailsDialog = <Dialog open={stockDetailsOpen} onOpenChange={setStockDetailsOpen}><DialogContent className="max-h-[88vh] max-w-3xl overflow-hidden border-[#B8CBD9] p-0"><DialogHeader className="border-b border-[#D7E2EA] bg-[#F1F6FA] px-5 py-4 pr-12"><DialogTitle className="flex items-center gap-2 text-[#102F53]"><PackageSearch className="h-5 w-5" />{item.SEQPRODUTO} · {item.DESCRPRODUTO}</DialogTitle><DialogDescription>Composição do estoque, lotes e datas disponíveis para alocação.</DialogDescription></DialogHeader><div className="max-h-[calc(88vh-100px)] space-y-4 overflow-y-auto p-5"><div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4"><AllocationSummary label="Disponível sem hoje" value={Number(item.PESODISPONIVEL || 0)} /><AllocationSummary label="Produção de hoje (fora)" value={Number(item.PESO_PRODUCAO_HOJE || 0)} className="border-orange-200 bg-orange-50 text-orange-900" /><AllocationSummary label="Manual em contratos" value={Number(item.PESO_RESERVADO_VERTICE || 0)} /><AllocationSummary label="Estoque livre" value={totalFree} className="border-emerald-200 bg-emerald-50 text-emerald-800" /></div><div className="rounded-xl border border-[#D5E0E9] bg-white"><div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#DCE5ED] px-4 py-3"><div><h3 className="text-sm font-black text-[#102F53]">Lotes e datas de produção</h3><p className="text-[10px] font-semibold text-[#667B90]">{detailLots.length} lote(s) · {item.DTA_PRODUCAO_MAIS_ANTIGA ? `${formatDate(item.DTA_PRODUCAO_MAIS_ANTIGA)} a ${formatDate(item.DTA_PRODUCAO_MAIS_RECENTE || item.DTA_PRODUCAO_MAIS_ANTIGA)}` : "sem data rastreável"}</p></div><span className="rounded-full bg-[#E8F0F6] px-3 py-1 text-[10px] font-black text-[#173D6E]">{formatKg(detailLots.reduce((sum, lot) => sum + Number(lot.PESO_LIVRE_ESTIMADO || lot.PESO_DISPONIVEL_ESTIMADO || 0), 0))}</span></div><div className="max-h-80 overflow-auto">{detailLots.length === 0 ? <div className="p-8 text-center text-xs font-semibold text-[#71869A]">Nenhuma data de produção rastreável para este estoque.</div> : <Table><TableHeader className="sticky top-0 bg-[#EDF3F7]"><TableRow><TableHead>Produção</TableHead><TableHead>Lote</TableHead><TableHead className="text-right">Peso livre</TableHead><TableHead>Situação</TableHead></TableRow></TableHeader><TableBody>{detailLots.map((lot, index) => <TableRow key={lot.CHAVE_LOTE || `${lot.DTAPRODUCAO}-${index}`}><TableCell className="font-bold text-[#173D6E]">{formatDate(lot.DTAPRODUCAO)}</TableCell><TableCell className="font-mono text-xs">{lot.LOTE || "—"}</TableCell><TableCell className="text-right font-black">{formatKg(lot.PESO_LIVRE_ESTIMADO || lot.PESO_DISPONIVEL_ESTIMADO)}</TableCell><TableCell><ValidityBadge status={lot.SITUACAO_VALIDADE} /></TableCell></TableRow>)}</TableBody></Table>}</div></div><div className="flex justify-end"><Button type="button" onClick={() => setStockDetailsOpen(false)} className="bg-[#173D6E] text-white hover:bg-[#102F53]">Fechar</Button></div></div></DialogContent></Dialog>;
 
   if (!splitRows) {
-    return <><TableRow className={rowAlertClass || (hasOldReleased ? "bg-orange-50/50 hover:bg-orange-50" : "hover:bg-[#F7FAFC]")}><TableCell className="font-mono text-xs font-black text-blue-700">{item.SEQPRODUTO}</TableCell>{description()}<NumberCell value={item.PESODISPONIVEL} />{allocationCells}<TableCell className="text-right text-xs font-black text-emerald-700">{formatKg(totalFree)}</TableCell><TableCell className={`text-center text-xs font-black ${hasDestinationAlert ? hasInsufficientBalance ? "text-orange-950" : "text-amber-800" : ""}`}>{candidateCount}</TableCell>{action()}</TableRow>{destinationDialog}</>;
+    return <><TableRow onClick={() => setStockDetailsOpen(true)} className={`cursor-pointer ${rowAlertClass || (hasOldReleased ? "bg-orange-50/50 hover:bg-orange-50" : "hover:bg-[#F7FAFC]")}`}><TableCell className="font-mono text-xs font-black text-blue-700">{item.SEQPRODUTO}</TableCell>{description()}<NumberCell value={item.PESODISPONIVEL} />{todayProductionCell}{allocationCells}<TableCell className="text-right text-xs font-black text-emerald-700">{formatKg(totalFree)}</TableCell><TableCell className={`text-center text-xs font-black ${hasDestinationAlert ? hasInsufficientBalance ? "text-orange-950" : "text-amber-800" : ""}`}>{candidateCount}</TableCell>{action()}</TableRow>{destinationDialog}{stockDetailsDialog}</>;
   }
 
   return <>
-    <TableRow className={rowAlertClass || "hover:bg-[#F7FAFC]"}><TableCell className="font-mono text-xs font-black text-blue-700">{item.SEQPRODUTO}</TableCell>{description("REGULAR")}<NumberCell value={regularPhysical} />{allocationCells}<TableCell className="text-right text-xs font-black text-emerald-700">{formatKg(regularFree)}</TableCell><TableCell className={`text-center text-xs font-black ${hasDestinationAlert ? hasInsufficientBalance ? "text-orange-950" : "text-amber-800" : ""}`}>{candidateCount}</TableCell>{action()}</TableRow>
-    <TableRow className={`border-t border-orange-200 ${rowAlertClass || "bg-orange-50/70 hover:bg-orange-50"}`}><TableCell className="font-mono text-xs font-black text-orange-800">{item.SEQPRODUTO}</TableCell>{description("ANTIGO")}<TableCell className="text-right text-xs font-black text-orange-800">{formatKg(oldReleased)}</TableCell><TableCell className="text-right text-xs font-semibold text-[#9AA8B5]">—</TableCell><TableCell className="text-right text-xs font-semibold text-[#9AA8B5]">—</TableCell><TableCell className="text-right text-xs font-black text-orange-800">{formatKg(oldReleased)}</TableCell><TableCell className={`text-center text-xs font-black ${hasDestinationAlert ? hasInsufficientBalance ? "text-orange-950" : "text-amber-800" : ""}`}>{candidateCount}</TableCell>{action("Alocar antigo")}</TableRow>
+    <TableRow onClick={() => setStockDetailsOpen(true)} className={`cursor-pointer ${rowAlertClass || "hover:bg-[#F7FAFC]"}`}><TableCell className="font-mono text-xs font-black text-blue-700">{item.SEQPRODUTO}</TableCell>{description("REGULAR")}<NumberCell value={regularPhysical} />{todayProductionCell}{allocationCells}<TableCell className="text-right text-xs font-black text-emerald-700">{formatKg(regularFree)}</TableCell><TableCell className={`text-center text-xs font-black ${hasDestinationAlert ? hasInsufficientBalance ? "text-orange-950" : "text-amber-800" : ""}`}>{candidateCount}</TableCell>{action()}</TableRow>
+    <TableRow onClick={() => setStockDetailsOpen(true)} className={`cursor-pointer border-t border-orange-200 ${rowAlertClass || "bg-orange-50/70 hover:bg-orange-50"}`}><TableCell className="font-mono text-xs font-black text-orange-800">{item.SEQPRODUTO}</TableCell>{description("ANTIGO")}<TableCell className="text-right text-xs font-black text-orange-800">{formatKg(oldReleased)}</TableCell>{todayProductionCell}<TableCell className="text-right text-xs font-semibold text-[#9AA8B5]">—</TableCell><TableCell className="text-right text-xs font-semibold text-[#9AA8B5]">—</TableCell><TableCell className="text-right text-xs font-black text-orange-800">{formatKg(oldReleased)}</TableCell><TableCell className={`text-center text-xs font-black ${hasDestinationAlert ? hasInsufficientBalance ? "text-orange-950" : "text-amber-800" : ""}`}>{candidateCount}</TableCell>{action("Alocar antigo")}</TableRow>
     {destinationDialog}
+    {stockDetailsDialog}
   </>;
 }
 
@@ -3958,10 +4322,83 @@ function AllocationEditor({ candidate, selectedStock, configured, saving, reserv
   </Dialog></>;
 }
 
-function ManualAllocationEditor({ allocation, totalFreeStock, configured, saving, reservationInputs, setReservationInputs, onSave, onReviewDates }: { allocation: { contract: ExportContract; product: ContractProduct } | null; totalFreeStock: number; configured: boolean; saving: string | null; reservationInputs: Record<string, string>; setReservationInputs: React.Dispatch<React.SetStateAction<Record<string, string>>>; onSave: ModernStockOperationsLayoutProps["onSaveReservation"]; onReviewDates?: () => void }) {
+function AllocatedSelectionSummary({ allocation, totalFreeStock, onMove }: { allocation: { contract: ExportContract; product: ContractProduct } | null; totalFreeStock: number; onMove: () => void }) {
+  if (!allocation) return <Card className="h-fit border-[#CBD8E3] shadow-sm"><CardContent className="py-14 text-center"><PackageSearch className="mx-auto h-9 w-9 text-[#A3B3C1]" /><p className="mt-3 text-sm font-black text-[#304D68]">Selecione uma alocação</p><p className="mt-1 text-xs font-semibold text-[#71869A]">As informações do contrato e a movimentação manual aparecerão aqui.</p></CardContent></Card>;
+  const { contract, product } = allocation;
+  const contracted = Math.max(0, Number(product.PESOCONTRATO || 0));
+  const shipped = Math.max(0, Number(product.PESO_EXPEDIDO || 0));
+  const orderWeight = Math.max(0, Number(product.PESO_ATRELADO_ORDEM || 0));
+  const orderRequest = Math.max(0, Number(product.PESO_RESERVADO_PEDIDO_LIQUIDO ?? product.PESO_RESERVADO_PEDIDO ?? 0));
+  const manual = Math.max(0, Number(product.PESO_RESERVADO_MANUAL || 0));
+  const reserved = Math.max(0, Number(product.PESO_ATRELADO_TOTAL || 0));
+  const attended = shipped + reserved;
+  const balance = Math.max(0, Number(product.SALDO_CONTRATO || 0));
+  const coverage = contracted > 0 ? Math.min(100, attended / contracted * 100) : 0;
+  const productFreeStock = Math.max(0, Number(product.PESO_LIVRE_VERTICE ?? totalFreeStock ?? 0));
+  const lastManualMovement = latestManualAllocationDetail(product);
+  const lastManualMovementDate = allocationDetailDate(lastManualMovement);
+  return <Card className="h-fit overflow-hidden border-[#B8CBD9] shadow-sm xl:sticky xl:top-4">
+    <CardContent className="p-0">
+      <div className="border-b border-[#D7E2EA] bg-[linear-gradient(135deg,#F7FAFC_0%,#EAF2F8_100%)] p-4">
+        <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="text-[9px] font-black uppercase tracking-[0.18em] text-[#607A96]">Alocação selecionada</p><p className="mt-1 font-mono text-lg font-black text-[#173D6E]">{contract.NROCONTRATO}</p><p className="truncate text-xs font-bold text-[#405D79]" title={contract.NOMERAZAO}>{contract.NOMERAZAO}</p></div><CoverageBadge product={product} /></div>
+        <div className="mt-3 rounded-lg border border-blue-200 bg-white p-3"><p className="font-mono text-xs font-black text-blue-700">{product.SEQPRODUTO}</p><p className="mt-1 text-sm font-black leading-tight text-[#102F53]">{product.DESCRICAO}</p></div>
+      </div>
+      <div className="space-y-3 p-4">
+        <Button type="button" onClick={onMove} disabled={manual <= 0} className="h-12 w-full bg-[#173D6E] py-3 text-sm font-black text-white shadow-sm hover:bg-[#102F53]"><ArrowRight className="mr-2 h-5 w-5" />{manual > 0 ? "Realocar ou deixar disponível" : "Sem parcela manual para movimentar"}</Button>
+
+        <div className="grid grid-cols-2 gap-2">
+          <div className="rounded-xl border border-[#C8D8E5] bg-white p-3"><p className="text-[9px] font-black uppercase tracking-wider text-[#607A96]">Peso contratado</p><p className="mt-1 text-lg font-black text-[#173D6E]">{formatKg(contracted)}</p></div>
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3"><p className="text-[9px] font-black uppercase tracking-wider text-emerald-700">Total atendido</p><p className="mt-1 text-lg font-black text-emerald-800">{formatKg(attended)}</p></div>
+          <div className="rounded-xl border border-amber-200 bg-amber-50 p-3"><p className="text-[9px] font-black uppercase tracking-wider text-amber-800">Saldo pendente</p><p className="mt-1 text-lg font-black text-amber-900">{formatKg(balance)}</p></div>
+          <div className="rounded-xl border border-blue-200 bg-blue-50 p-3"><p className="text-[9px] font-black uppercase tracking-wider text-blue-700">Ainda reservado</p><p className="mt-1 text-lg font-black text-blue-800">{formatKg(reserved)}</p></div>
+        </div>
+
+        <div className="rounded-xl border border-[#D5E0E9] bg-white p-3">
+          <div className="flex items-center justify-between gap-3"><div><p className="text-[9px] font-black uppercase tracking-wider text-[#607A96]">Cobertura do item</p><p className="mt-1 text-sm font-black text-[#173D6E]">{kgFormatter.format(coverage)}%</p></div><p className="text-right text-[10px] font-semibold text-[#71869A]">Embarque<br /><strong className="text-[#304D68]">{formatDate(contract.DTA_EMBARQUE_PLANEJADA || contract.DTA_EMBARQUE_ERP)}</strong></p></div>
+          <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-[#E3EAF0]"><div className="h-full rounded-full bg-[#1D6A8D]" style={{ width: `${coverage}%` }} /></div>
+        </div>
+
+        <div className="rounded-xl border border-[#D5E0E9] bg-[#F8FAFC] p-3"><p className="mb-2 text-[9px] font-black uppercase tracking-wider text-[#607A96]">Composição do atendimento</p><div className="grid grid-cols-2 gap-x-4 gap-y-2"><SummaryLine label="Expedido" value={formatKg(shipped)} /><SummaryLine label="Protegido por OP" value={formatKg(orderWeight)} /><SummaryLine label="Pedido líquido" value={formatKg(orderRequest)} /><SummaryLine label="Manual editável" value={formatKg(manual)} /></div></div>
+
+        <div className={`rounded-xl border p-3 ${lastManualMovementDate ? "border-blue-200 bg-blue-50" : "border-slate-200 bg-slate-50"}`}><div className="flex items-start gap-2"><Clock3 className={`mt-0.5 h-4 w-4 shrink-0 ${lastManualMovementDate ? "text-blue-700" : "text-slate-500"}`} /><div><p className={`text-[9px] font-black uppercase tracking-wider ${lastManualMovementDate ? "text-blue-700" : "text-slate-500"}`}>Última movimentação manual</p><p className="mt-1 text-sm font-black text-[#173D6E]">{lastManualMovementDate ? formatDateTime(lastManualMovementDate) : "Sem movimentação manual"}</p><p className="mt-0.5 text-[10px] font-semibold text-[#60758A]">{lastManualMovementDate ? lastManualMovement?.USUARIO || "Operador não informado" : "Esta alocação possui somente vínculos originados no ERP."}</p></div></div></div>
+
+        <div className="flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5"><div><p className="text-[9px] font-black uppercase tracking-wider text-emerald-700">Estoque livre deste produto</p><p className="mt-0.5 text-base font-black text-emerald-800">{formatKg(productFreeStock)}</p></div><Boxes className="h-6 w-6 text-emerald-700" /></div>
+      </div>
+    </CardContent>
+  </Card>;
+}
+
+function ManualAllocationEditor({ allocation, totalFreeStock, configured, opReleaseConfigured, saving, reservationInputs, setReservationInputs, onSave, onRefresh, onReviewDates }: { allocation: { contract: ExportContract; product: ContractProduct } | null; totalFreeStock: number; configured: boolean; opReleaseConfigured: boolean; saving: string | null; reservationInputs: Record<string, string>; setReservationInputs: React.Dispatch<React.SetStateAction<Record<string, string>>>; onSave: ModernStockOperationsLayoutProps["onSaveReservation"]; onRefresh: () => Promise<void>; onReviewDates?: () => void }) {
   const [adjustmentStep, setAdjustmentStep] = useState(500);
+  const [opDialogOpen, setOpDialogOpen] = useState(false);
+  const [opReleaseWeight, setOpReleaseWeight] = useState(0);
+  const [opReleaseReason, setOpReleaseReason] = useState("");
+  const [savingOpRelease, setSavingOpRelease] = useState(false);
   if (!allocation) return <Card className="h-fit border-[#CBD8E3]"><CardContent className="py-14 text-center"><Pencil className="mx-auto h-9 w-9 text-[#A3B3C1]" /><p className="mt-3 text-sm font-bold text-[#60758A]">Selecione uma alocação para ajustar.</p></CardContent></Card>;
   const { contract, product } = allocation;
+  const originalOrderWeight = Number(product.PESO_ATRELADO_ORDEM_ORIGINAL ?? product.PESO_ATRELADO_ORDEM ?? 0);
+  const releasedOrderWeight = Number(product.PESO_OP_LIBERADO || 0);
+  const currentReleaseDetail = product.DETALHES_ATRELAMENTO.find((detail) => detail.ORIGEM === "LIBERACAO_OP") || null;
+  const saveOpRelease = async (active: boolean) => {
+    setSavingOpRelease(true);
+    try {
+      const result = await contractsApi.saveOpRelease({
+        seqcontrato: contract.SEQCONTRATO,
+        seqproduto: product.SEQPRODUTO,
+        peso_liberado: active ? opReleaseWeight : 0,
+        motivo: active ? opReleaseReason.trim() : "Liberação cancelada pelo usuário",
+        ativo: active,
+        versao: currentReleaseDetail?.VERSAO_LIBERACAO,
+      });
+      toast.success(result.message);
+      setOpDialogOpen(false);
+      await onRefresh();
+    } catch (error) {
+      toast.error(errorMessage(error));
+    } finally {
+      setSavingOpRelease(false);
+    }
+  };
   totalFreeStock = Math.max(0, Number(product.PESO_LIVRE_VERTICE || 0));
   const key = `${contract.SEQCONTRATO}-${product.SEQPRODUTO}`;
   const currentManual = Number(product.PESO_RESERVADO_MANUAL || 0);
@@ -3988,7 +4425,7 @@ function ManualAllocationEditor({ allocation, totalFreeStock, configured, saving
     && Number(product.PESO_ESTOQUE_ELEGIVEL || 0) <= 0
     && Number(product.PESO_ESTOQUE_INCOMPATIVEL || 0) > 0;
   const increaseBlockedByValidity = delta > 0 && increaseUnavailableByValidity;
-  return (
+  return <>
     <Card className="h-fit border-[#CBD8E3] shadow-sm xl:sticky xl:top-4">
       <CardContent className="space-y-3 p-3">
         <div><h2 className="flex items-center gap-2 text-base font-black text-[#102F53]"><Pencil className="h-4 w-4" />Ajustar alocação manual</h2><p className="text-[10px] text-[#667B90]">Produto {product.SEQPRODUTO} · {product.DESCRICAO}</p></div>
@@ -4047,10 +4484,12 @@ function ManualAllocationEditor({ allocation, totalFreeStock, configured, saving
             <SummaryLine label="Total atendido" value={`${formatKg(currentAttended)} → ${formatKg(newAttended)}`} />
           </div>
         </div>
-        <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs font-semibold text-blue-900"><LockKeyhole className="mr-2 inline h-4 w-4" />O saldo considera o que já foi expedido e o que permanece reservado. Esta operação altera somente a reserva manual; OP e pedido permanecem protegidos.</div>
+        {originalOrderWeight > 0 && <div className="rounded-lg border border-indigo-300 bg-indigo-50 p-3"><div className="flex items-start justify-between gap-3"><div><p className="text-[10px] font-black uppercase tracking-wider text-indigo-800">Proteção por ordem de produção</p><p className="mt-1 text-sm font-black text-indigo-950">Protegido: {formatKg(product.PESO_ATRELADO_ORDEM)}{releasedOrderWeight > 0 ? ` · Liberado: ${formatKg(releasedOrderWeight)}` : ""}</p><p className="mt-1 text-[10px] font-semibold leading-4 text-indigo-800">A liberação não altera o ERP; cria uma exceção auditável no Vértice e devolve o peso ao disponível.</p></div><Button type="button" variant="outline" disabled={!opReleaseConfigured} onClick={() => { setOpReleaseWeight(releasedOrderWeight || originalOrderWeight); setOpReleaseReason(currentReleaseDetail?.MOTIVO || ""); setOpDialogOpen(true); }} className="shrink-0 border-indigo-300 bg-white text-indigo-800 hover:bg-indigo-100">Gerenciar</Button></div>{!opReleaseConfigured && <p className="mt-2 rounded-md bg-white p-2 text-[9px] font-bold text-red-700">Execute sql/migrar_liberacao_peso_op.sql para habilitar.</p>}</div>}
+        <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs font-semibold text-blue-900"><LockKeyhole className="mr-2 inline h-4 w-4" />O saldo considera o que já foi expedido e o que permanece reservado. A edição acima altera a reserva manual; a proteção por OP só muda pela ação auditada “Gerenciar”.</div>
       </CardContent>
     </Card>
-  );
+    <Dialog open={opDialogOpen} onOpenChange={setOpDialogOpen}><DialogContent className="max-w-lg border-indigo-300"><DialogHeader><DialogTitle className="flex items-center gap-2 text-[#173D6E]"><LockKeyhole className="h-5 w-5" />Liberar peso protegido por OP</DialogTitle><DialogDescription>Contrato {contract.NROCONTRATO} · produto {product.SEQPRODUTO}. O vínculo original continuará registrado para auditoria.</DialogDescription></DialogHeader><div className="space-y-4"><div className="grid grid-cols-2 gap-2"><AllocationSummary label="Peso original da OP" value={originalOrderWeight} /><AllocationSummary label="Peso protegido após a ação" value={Math.max(0, originalOrderWeight - opReleaseWeight)} className="border-indigo-200 bg-indigo-50 text-indigo-900" /></div><label className="block"><span className="mb-1.5 block text-[10px] font-black uppercase text-[#526A80]">Peso que ficará disponível</span><Input type="number" min="0" max={originalOrderWeight} step="0.001" value={opReleaseWeight} onChange={(event) => setOpReleaseWeight(Math.min(originalOrderWeight, Math.max(0, Number(event.target.value) || 0)))} /></label><label className="block"><span className="mb-1.5 block text-[10px] font-black uppercase text-[#526A80]">Motivo obrigatório</span><Textarea value={opReleaseReason} onChange={(event) => setOpReleaseReason(event.target.value)} placeholder="Explique por que este peso pode deixar de ficar protegido pela OP." className="min-h-24" /></label><div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{releasedOrderWeight > 0 && <Button type="button" variant="outline" disabled={savingOpRelease} onClick={() => void saveOpRelease(false)} className="border-red-300 text-red-700 hover:bg-red-50">Restaurar proteção da OP</Button>}<Button type="button" disabled={savingOpRelease || opReleaseWeight <= 0 || !opReleaseReason.trim()} onClick={() => void saveOpRelease(true)} className="bg-indigo-800 text-white hover:bg-indigo-900">{savingOpRelease ? "Salvando..." : "Confirmar liberação"}</Button></div></div></DialogContent></Dialog>
+  </>;
 }
 
 function ReviewDecisionPanel({ selected, contracts, decision, onDecisionChange, reprocessDate, onReprocessDateChange, saving, onSave }: { selected: { item: ContractStock; lot: ContractStockLot } | null; contracts: ExportContract[]; decision: "" | "SEPARADO" | "DISPONIVEL" | "REPROCESSO" | "ALOCAR"; onDecisionChange: (value: "" | "SEPARADO" | "DISPONIVEL" | "REPROCESSO" | "ALOCAR") => void; reprocessDate: string; onReprocessDateChange: (value: string) => void; saving: string | null; onSave: ModernStockOperationsLayoutProps["onSaveLotTreatment"] }) {

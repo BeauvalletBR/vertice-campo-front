@@ -1,7 +1,7 @@
 import { getAuthHeaders, getBackendUrl } from "@/services/api";
 
 export interface ContractAllocationDetail {
-  ORIGEM: "ORDEM_PRODUCAO" | "RESERVA_PEDIDO" | "MANUAL" | "PLANILHA" | "FILA" | "EXPEDICAO" | "MAIS_6_MESES";
+  ORIGEM: "ORDEM_PRODUCAO" | "RESERVA_PEDIDO" | "MANUAL" | "PLANILHA" | "FILA" | "EXPEDICAO" | "MAIS_6_MESES" | "LIBERACAO_OP";
   NUMERO_ORDEM?: number | string | null;
   NROCARGA?: number | string | null;
   NROPEDIDO?: number | string | null;
@@ -15,6 +15,7 @@ export interface ContractAllocationDetail {
   QUANTIDADE?: number | null;
   PESO: number;
   USUARIO?: string | null;
+  MOTIVO?: string | null; VERSAO_LIBERACAO?: number | null;
   EDITAVEL: boolean;
 }
 
@@ -41,6 +42,7 @@ export interface ContractProduct {
   PESO_RESERVADO_CONTRATO: number; PESO_RESERVADO_MANUAL: number;
   PESO_RESERVADO_6_MESES?: number;
   PESO_ATRELADO_ORDEM: number; PESO_RESERVADO_PEDIDO?: number;
+  PESO_ATRELADO_ORDEM_ORIGINAL?: number; PESO_OP_LIBERADO?: number;
   PESO_RESERVADO_PEDIDO_LIQUIDO?: number; PESO_SOBREPOSTO_ORDEM_PEDIDO?: number;
   PESO_BLOQUEADO_ERP?: number; QTD_BLOQUEADA_ERP?: number;
   PESO_ATRELADO_TOTAL: number;
@@ -68,6 +70,15 @@ export interface ContractProduct {
 
 export interface ExportContract {
   SEQCONTRATO: number; NROCONTRATO: string; DTACONTRATO: string;
+  DATA_INCLUSAO_ERP?: string | null; DATA_ALTERACAO_ERP?: string | null;
+  USUARIO_INCLUSAO_ERP?: string | null; USUARIO_ALTERACAO_ERP?: string | null;
+  MODIFICACOES_HOJE?: ContractModification[];
+  QTD_MODIFICACOES_HOJE?: number;
+  MODIFICACOES_RECENTES?: ContractModification[];
+  QTD_MODIFICACOES_RECENTES?: number;
+  DATA_ULTIMA_MODIFICACAO?: string | null;
+  USUARIO_ULTIMA_MODIFICACAO?: string | null;
+  RESUMO_ULTIMA_MODIFICACAO?: string | null;
   DTA_EMBARQUE_ERP?: string | null;
   SEQCLIENTE?: number | null; NOMERAZAO: string; SITUACAO?: number | null;
   STATUS_ERP: string; PAISDESTINO?: string | null;
@@ -76,14 +87,30 @@ export interface ExportContract {
   STATUS_OPERACIONAL: "PENDENTE" | "PROGRAMADO" | "EM_SEPARACAO" | "PRONTO" | "EMBARCADO" | "EM_EXPEDICAO";
   OBSERVACAO?: string | null; DESCONSIDERADO: boolean;
   OBSERVACAO_DESCONSIDERACAO?: string | null; VERSAO_CONFIG?: number | null;
+  CONFIG_CRIADO_EM?: string | null; CONFIG_CRIADO_POR?: string | null;
+  CONFIG_ATUALIZADO_EM?: string | null; CONFIG_ATUALIZADO_POR?: string | null;
   PESO_TOTAL: number; PESO_RESERVADO: number; SALDO_TOTAL: number;
   PESO_EXPEDIDO?: number; EM_EXPEDICAO?: boolean; COBERTURA_EXPEDICAO_PCT?: number;
   PRAZO_DIAS?: number | null; PREVISAO_TERMINO_PRODUCAO?: string | null;
   DIAS_PREVISTOS_PRODUCAO?: number | null; PRODUTOS: ContractProduct[];
 }
 
+export interface ContractModification {
+  SEQOCORRENCIA: number;
+  TIPO: number;
+  DATA_HORA?: string | null;
+  CODUSUARIO?: string | number | null;
+  USUARIO?: string | null;
+  MOTIVO?: string | null;
+  CATEGORIA: "PESO_ALTERADO" | "PRODUTO_ADICIONADO" | "PRODUTO_REMOVIDO" | "PRODUTO_ALTERADO";
+  SEQPRODUTO?: number | null;
+  RESUMO: string;
+}
+
 export interface ContractStock {
   SEQPRODUTO: number; DESCRPRODUTO: string; PESODISPONIVEL: number;
+  PESODISPONIVEL_TOTAL?: number; PESO_PRODUCAO_HOJE?: number;
+  DTA_PRODUCAO_HOJE?: string | null;
   PESODISPONIVEL6MESES?: number; PESO_DISPONIVEL_REGULAR?: number;
   PESO_VENDIDO_ATIVO: number; PESO_RESERVADO_VERTICE: number;
   PESO_RESERVADO_6_MESES?: number;
@@ -97,6 +124,7 @@ export interface ContractStock {
   DTA_REPROCESSO?: string | null; SEM_VENDA?: boolean;
   VERSAO_TRATAMENTO?: number | null;
   LOTES_ESTOQUE?: ContractStockLot[]; QTD_LOTES_ESTOQUE?: number;
+  LOTES_PRODUCAO_HOJE?: ContractStockLot[]; QTD_LOTES_PRODUCAO_HOJE?: number;
   LOTES_LIVRES?: ContractStockLot[]; QTD_LOTES_LIVRES?: number;
   LOTES_ALOCAVEIS?: ContractStockLot[]; LOTES_REVISAO?: ContractStockLot[];
   PESO_LIVRE_COM_DATA?: number; PESO_LIVRE_SEM_DATA?: number;
@@ -188,6 +216,7 @@ export interface ContractsPanelResponse {
   pesos_analiticos_configurados?: boolean;
   fila_produto_configurada?: boolean;
   fila_produtos?: ContractProductQueueItem[];
+  op_liberacao_configurada?: boolean;
 }
 
 export interface ContractProductQueueItem {
@@ -343,6 +372,8 @@ export const contractsApi = {
   },
   setDisregarded: (payload: { seqcontrato: number; desconsiderado: boolean; observacao?: string | null; versao: number | null }) => request<{ success: boolean; message: string }>("/contratos/desconsiderar", { method: "PUT", body: JSON.stringify(payload) }),
   saveReservation: (payload: { seqcontrato: number; seqproduto: number; peso_reservado: number; versao: number | null }) => request<{ success: boolean; message: string }>("/contratos/reserva", { method: "PUT", body: JSON.stringify(payload) }),
+  transferReservation: (payload: { seqcontrato_origem: number; seqcontrato_destino: number | null; seqproduto: number; peso: number; versao_origem: number | null; versao_destino: number | null }) => request<{ success: boolean; message: string; peso_transferido: number; peso_origem: number; peso_destino: number | null; liberado_para_estoque: boolean }>("/contratos/reserva/transferir", { method: "POST", body: JSON.stringify(payload) }),
+  saveOpRelease: (payload: { seqcontrato: number; seqproduto: number; peso_liberado: number; motivo: string; ativo: boolean; versao?: number | null }) => request<{ success: boolean; message: string }>("/contratos/op/liberacao", { method: "PUT", body: JSON.stringify(payload) }),
   addProductQueue: (payload: { seqproduto: number; seqcontrato: number }) => request<{ success: boolean; message: string; item: ContractProductQueueItem }>("/contratos/fila-produto", { method: "POST", body: JSON.stringify(payload) }),
   moveProductQueue: (id: number, payload: { direcao: "CIMA" | "BAIXO"; versao: number | null }) => request<{ success: boolean; message: string }>(`/contratos/fila-produto/${id}/mover`, { method: "PUT", body: JSON.stringify(payload) }),
   removeProductQueue: (id: number, versao: number | null) => request<{ success: boolean; message: string }>(`/contratos/fila-produto/${id}${versao == null ? "" : `?versao=${versao}`}`, { method: "DELETE" }),

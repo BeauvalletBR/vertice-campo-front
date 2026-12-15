@@ -90,6 +90,19 @@ const planejamentoSemanalUser: User = {
   nivel: 1,
 };
 
+const projecaoPecasUser: User = {
+  id: 9,
+  name: "Projeção de peças",
+  login: "projecao.pecas",
+  role: "COMPRADOR",
+  modulos: [],
+  sistemas: ["VERTICEPCP"],
+  modulosPorSistema: {
+    VERTICEPCP: ["PROJ_PECAS"],
+  },
+  nivel: 1,
+};
+
 const qualidadeUser: User = {
   id: 8,
   name: "Qualidade",
@@ -166,11 +179,14 @@ describe("navegação após o login", () => {
     ).toBe("/contratos");
   });
 
-  it("libera Projeção Peças com as mesmas permissões do VERTICEPCP", () => {
-    expect(canAccessAuthenticatedRoute(contractsUser, "/projecao-pecas")).toBe(true);
-    expect(canAccessAuthenticatedRoute(contractsUser, "/projecao-pecas/projecao")).toBe(true);
+  it("libera Projeção Peças somente pelo módulo específico", () => {
+    expect(canAccessAuthenticatedRoute(projecaoPecasUser, "/projecao-pecas")).toBe(true);
+    expect(canAccessAuthenticatedRoute(projecaoPecasUser, "/projecao-pecas/projecao")).toBe(true);
+    expect(canAccessAuthenticatedRoute(projecaoPecasUser, "/projecao-pecas/consulta")).toBe(true);
+    expect(canAccessAuthenticatedRoute(projecaoPecasUser, "/projecao-pecas/configuracao")).toBe(true);
+    expect(canAccessAuthenticatedRoute(contractsUser, "/projecao-pecas")).toBe(false);
+    expect(canAccessAuthenticatedRoute(planejamentoSemanalUser, "/projecao-pecas")).toBe(false);
     expect(canAccessAuthenticatedRoute(fieldUser, "/projecao-pecas")).toBe(false);
-    expect(canAccessAuthenticatedRoute(fieldUser, "/projecao-pecas/projecao")).toBe(false);
   });
 
   it("libera Planejamento semanal somente pelo módulo específico", () => {

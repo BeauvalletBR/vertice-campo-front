@@ -50,6 +50,8 @@ export const APP_ROUTE_ACCESS = {
   },
   projecaoPecas: {
     allowedSystems: ["VERTICEPCP"],
+    allowedModules: ["PROJ_PECAS"],
+    requireAllowedModule: true,
   },
   pedidosMi: {
     allowedSystems: ["VERTICEMI"],
@@ -125,6 +127,7 @@ const ACCESS_BY_PATH: Record<string, AccessRule> = {
   "/planejamento-semanal/configuracao": APP_ROUTE_ACCESS.planejamentoSemanal,
   "/projecao-pecas": APP_ROUTE_ACCESS.projecaoPecas,
   "/projecao-pecas/projecao": APP_ROUTE_ACCESS.projecaoPecas,
+  "/projecao-pecas/consulta": APP_ROUTE_ACCESS.projecaoPecas,
   "/projecao-pecas/configuracao": APP_ROUTE_ACCESS.projecaoPecas,
   "/pedidos-mi": APP_ROUTE_ACCESS.pedidosMi,
   "/rendimento/testes": APP_ROUTE_ACCESS.rendimento,
