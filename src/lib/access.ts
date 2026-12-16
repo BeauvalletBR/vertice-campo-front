@@ -62,6 +62,11 @@ export const APP_ROUTE_ACCESS = {
     allowedSystems: ["VERTICECONTR"],
     allowedModules: ["RENDIMENTO"],
   },
+  consultaCnpj: {
+    allowedSystems: ["VERTICECONTR"],
+    allowedModules: ["CONSULTA_CNPJ"],
+    requireAllowedModule: true,
+  },
   qualidade: {
     allowedSystems: ["VERTICEQUALI"],
     allowedModules: ["BLOQUEIO_PROD", "TIPOS_BLOQUEIO", "BLOQUEIO_QUAL", "DESBLOQUEIO_QUAL"],
@@ -96,6 +101,7 @@ const DESKTOP_DEFAULT_ROUTE_ORDER = [
   "/projecao-pecas",
   "/pedidos-mi",
   "/rendimento/testes",
+  "/consulta-cnpj",
   "/qualidade/bloqueio-qualidade",
 ] as const;
 
@@ -111,6 +117,7 @@ const MOBILE_DEFAULT_ROUTE_ORDER = [
   "/projecao-pecas",
   "/pedidos-mi",
   "/rendimento/testes",
+  "/consulta-cnpj",
   "/qualidade/bloqueio-qualidade",
 ] as const;
 
@@ -131,6 +138,7 @@ const ACCESS_BY_PATH: Record<string, AccessRule> = {
   "/projecao-pecas/configuracao": APP_ROUTE_ACCESS.projecaoPecas,
   "/pedidos-mi": APP_ROUTE_ACCESS.pedidosMi,
   "/rendimento/testes": APP_ROUTE_ACCESS.rendimento,
+  "/consulta-cnpj": APP_ROUTE_ACCESS.consultaCnpj,
   "/qualidade/bloqueio-producao": APP_ROUTE_ACCESS.qualidade,
   "/qualidade/tipos-bloqueio": APP_ROUTE_ACCESS.qualidadeTipos,
   "/qualidade/bloqueio-qualidade": APP_ROUTE_ACCESS.qualidadeBloqueio,

@@ -85,6 +85,8 @@ const dateFormatter = new Intl.DateTimeFormat("pt-BR");
 const formatKg = (value: number | null | undefined) =>
   `${kgFormatter.format(Number(value || 0))} kg`;
 
+const ManipulatedWeightFlag = ({ contract, compact = false }: { contract: ExportContract; compact?: boolean }) => contract.PESO_MANIPULADO ? <span className={`inline-flex items-center rounded-full border border-amber-600 bg-amber-100 font-black uppercase text-amber-950 ${compact ? "ml-1 px-1.5 py-0.5 text-[7px]" : "px-2 py-1 text-[8px]"}`} title={`${contract.QTD_PESOS_MANIPULADOS || 1} peso(s) contratual(is) ajustado(s) pelo PCP`}><Weight className="mr-1 h-3 w-3" />Peso manipulado</span> : null;
+
 const formatDate = (value: string | null | undefined) => {
   if (!value) return "—";
   const dateOnly = String(value).match(/^(\d{4})-(\d{2})-(\d{2})/);
@@ -460,13 +462,16 @@ export default function Contratos() {
   const [disregardContract, setDisregardContract] = useState<ExportContract | null>(null);
   const [disregardNote, setDisregardNote] = useState("");
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
+  const panelRequestId = useRef(0);
 
   const loadPanel = async (silent = false, refreshStock = false, recalculate = false, forceNetwork = false) => {
+    const requestId = ++panelRequestId.current;
     if (!silent) setLoading(true);
     try {
-      setData(await contractsApi.getPanel(refreshStock, recalculate, forceNetwork));
+      const panel = await contractsApi.getPanel(refreshStock, recalculate, forceNetwork);
+      if (requestId === panelRequestId.current) setData(panel);
     } catch (error) {
-      toast.error(errorMessage(error));
+      if (requestId === panelRequestId.current) toast.error(errorMessage(error));
     } finally {
       if (!silent) setLoading(false);
     }
@@ -515,7 +520,7 @@ export default function Contratos() {
       if (!queueResult.success) {
         throw new Error(queueResult.erros?.filter(Boolean).join(" ") || queueResult.message || "Não foi possível distribuir o estoque pela fila.");
       }
-      setData(await contractsApi.getPanel(true));
+      setData(await contractsApi.getPanel(false, false, true));
       toast.success(queueResult.peso_alocado > 0 ? queueResult.message : "Estoque, ordens e filas sincronizados.");
     } catch (error) {
       toast.error(errorMessage(error));
@@ -525,8 +530,14 @@ export default function Contratos() {
   };
 
   const activeContracts = useMemo(
-    () => (data?.contratos || []).filter((item) => !item.DESCONSIDERADO),
-    [data?.contratos],
+    () => (data?.contratos || []).filter((item) => {
+      if (item.DESCONSIDERADO) return false;
+      if (data?.pcp_config?.OCULTAR_CONTRATOS_HOJE === "S") {
+        return localDateKey(item.DATA_INCLUSAO_ERP || item.DTACONTRATO) !== relativeDateKey(0);
+      }
+      return true;
+    }),
+    [data?.contratos, data?.pcp_config?.OCULTAR_CONTRATOS_HOJE],
   );
   const disregardedContracts = useMemo(
     () => (data?.contratos || []).filter((item) => item.DESCONSIDERADO),
@@ -713,13 +724,64 @@ export default function Contratos() {
         versao: contract.VERSAO_CONFIG ?? null,
       });
       toast.success(result.message);
-      await loadPanel(true, true, true);
+      void loadPanel(true);
     } catch (error) {
       toast.error(errorMessage(error));
-      await loadPanel(true, true, true);
+      void loadPanel(true);
     } finally {
       setSaving(null);
     }
+  };
+
+  const applyManualReservationLocally = (
+    contractId: number,
+    productId: number,
+    nextManual: number,
+    delta: number,
+    nextVersion: number | null,
+  ) => {
+    setData((current) => {
+      if (!current) return current;
+      return {
+        ...current,
+        contratos: current.contratos.map((item) => {
+          const isEditedContract = item.SEQCONTRATO === contractId;
+          return {
+            ...item,
+            PESO_RESERVADO: isEditedContract ? Math.max(0, Number(item.PESO_RESERVADO || 0) + delta) : item.PESO_RESERVADO,
+            SALDO_TOTAL: isEditedContract ? Math.max(0, Number(item.SALDO_TOTAL || 0) - delta) : item.SALDO_TOTAL,
+            PRODUTOS: item.PRODUTOS.map((itemProduct) => {
+              if (itemProduct.SEQPRODUTO !== productId) return itemProduct;
+              if (!isEditedContract) {
+                return {
+                  ...itemProduct,
+                  PESO_RESERVADO_TOTAL_VERTICE: Math.max(0, Number(itemProduct.PESO_RESERVADO_TOTAL_VERTICE || 0) + delta),
+                  PESO_LIVRE_VERTICE: Math.max(0, Number(itemProduct.PESO_LIVRE_VERTICE || 0) - delta),
+                };
+              }
+              return {
+                ...itemProduct,
+                PESO_RESERVADO_MANUAL: nextManual,
+                PESO_RESERVADO_CONTRATO: Math.max(0, Number(itemProduct.PESO_RESERVADO_CONTRATO || 0) + delta),
+                PESO_ATRELADO_TOTAL: Math.max(0, Number(itemProduct.PESO_ATRELADO_TOTAL || 0) + delta),
+                PESO_RESERVADO_TOTAL_VERTICE: Math.max(0, Number(itemProduct.PESO_RESERVADO_TOTAL_VERTICE || 0) + delta),
+                PESO_LIVRE_VERTICE: Math.max(0, Number(itemProduct.PESO_LIVRE_VERTICE || 0) - delta),
+                SALDO_CONTRATO: Math.max(0, Number(itemProduct.SALDO_CONTRATO || 0) - delta),
+                VERSAO_RESERVA: nextVersion,
+              };
+            }),
+          };
+        }),
+        estoque: current.estoque.map((item) => item.SEQPRODUTO !== productId
+          ? item
+          : {
+              ...item,
+              PESO_RESERVADO_VERTICE: Math.max(0, Number(item.PESO_RESERVADO_VERTICE || 0) + delta),
+              PESO_ATRELADO_TOTAL: Math.max(0, Number(item.PESO_ATRELADO_TOTAL || 0) + delta),
+              PESO_LIVRE_VERTICE: Math.max(0, Number(item.PESO_LIVRE_VERTICE || 0) - delta),
+            }),
+      };
+    });
   };
 
   const saveReservation = async (
@@ -750,59 +812,10 @@ export default function Contratos() {
       ? Math.round((currentManual + enteredWeight) * 1000) / 1000
       : enteredWeight;
 
-    const updateReservationLocally = (
-      nextManual: number,
-      delta: number,
-      nextVersion: number | null,
-    ) => {
-      setData((current) => {
-        if (!current) return current;
-        return {
-          ...current,
-          contratos: current.contratos.map((item) => {
-            const isEditedContract = item.SEQCONTRATO === contract.SEQCONTRATO;
-            return {
-              ...item,
-              PESO_RESERVADO: isEditedContract ? Math.max(0, Number(item.PESO_RESERVADO || 0) + delta) : item.PESO_RESERVADO,
-              SALDO_TOTAL: isEditedContract ? Math.max(0, Number(item.SALDO_TOTAL || 0) - delta) : item.SALDO_TOTAL,
-              PRODUTOS: item.PRODUTOS.map((itemProduct) => {
-                if (itemProduct.SEQPRODUTO !== product.SEQPRODUTO) return itemProduct;
-                if (!isEditedContract) {
-                  return {
-                    ...itemProduct,
-                    PESO_RESERVADO_TOTAL_VERTICE: Math.max(0, Number(itemProduct.PESO_RESERVADO_TOTAL_VERTICE || 0) + delta),
-                    PESO_LIVRE_VERTICE: Math.max(0, Number(itemProduct.PESO_LIVRE_VERTICE || 0) - delta),
-                  };
-                }
-                return {
-                  ...itemProduct,
-                  PESO_RESERVADO_MANUAL: nextManual,
-                  PESO_RESERVADO_CONTRATO: Math.max(0, Number(itemProduct.PESO_RESERVADO_CONTRATO || 0) + delta),
-                  PESO_ATRELADO_TOTAL: Math.max(0, Number(itemProduct.PESO_ATRELADO_TOTAL || 0) + delta),
-                  PESO_RESERVADO_TOTAL_VERTICE: Math.max(0, Number(itemProduct.PESO_RESERVADO_TOTAL_VERTICE || 0) + delta),
-                  PESO_LIVRE_VERTICE: Math.max(0, Number(itemProduct.PESO_LIVRE_VERTICE || 0) - delta),
-                  SALDO_CONTRATO: Math.max(0, Number(itemProduct.SALDO_CONTRATO || 0) - delta),
-                  VERSAO_RESERVA: nextVersion,
-                };
-              }),
-            };
-          }),
-          estoque: current.estoque.map((item) => item.SEQPRODUTO !== product.SEQPRODUTO
-            ? item
-            : {
-                ...item,
-                PESO_RESERVADO_VERTICE: Math.max(0, Number(item.PESO_RESERVADO_VERTICE || 0) + delta),
-                PESO_ATRELADO_TOTAL: Math.max(0, Number(item.PESO_ATRELADO_TOTAL || 0) + delta),
-                PESO_LIVRE_VERTICE: Math.max(0, Number(item.PESO_LIVRE_VERTICE || 0) - delta),
-              }),
-        };
-      });
-    };
-
     const delta = weight - currentManual;
     const optimisticVersion = weight === 0 ? null : Number(product.VERSAO_RESERVA || 0) + 1;
     setSaving(key);
-    updateReservationLocally(weight, delta, optimisticVersion);
+    applyManualReservationLocally(contract.SEQCONTRATO, product.SEQPRODUTO, weight, delta, optimisticVersion);
     try {
       const result = await contractsApi.saveReservation({
         seqcontrato: contract.SEQCONTRATO,
@@ -820,10 +833,16 @@ export default function Contratos() {
         }
         return next;
       });
-      void loadPanel(true, true, true);
+      void loadPanel(true);
     } catch (error) {
       const message = errorMessage(error);
-      updateReservationLocally(currentManual, -delta, product.VERSAO_RESERVA ?? null);
+      applyManualReservationLocally(
+        contract.SEQCONTRATO,
+        product.SEQPRODUTO,
+        currentManual,
+        -delta,
+        product.VERSAO_RESERVA ?? null,
+      );
       toast.error(message);
       if (/validade|data de produ[cç][aã]o|produ[cç][aã]o m[ií]nima/i.test(message)) {
         setStockSearch(String(product.SEQPRODUTO));
@@ -832,7 +851,7 @@ export default function Contratos() {
         navigateToWorkspace("REVISAR_DATAS", "/contratos/revisao-datas");
         toast.info(`Produto ${product.SEQPRODUTO} aberto em Revisão de Datas.`);
       }
-      void loadPanel(true, true, true);
+      void loadPanel(true);
     } finally {
       setSaving(null);
     }
@@ -855,11 +874,42 @@ export default function Contratos() {
         versao_destino: destination?.product.VERSAO_RESERVA ?? null,
       });
       toast.success(result.message);
-      await loadPanel(true, true, true);
+      const sourcePrevious = Math.max(0, Number(source.product.PESO_RESERVADO_MANUAL || 0));
+      const sourceNext = Math.max(0, Number(result.peso_origem || 0));
+      applyManualReservationLocally(
+        source.contract.SEQCONTRATO,
+        source.product.SEQPRODUTO,
+        sourceNext,
+        sourceNext - sourcePrevious,
+        sourceNext <= 0.0005 ? null : Number(source.product.VERSAO_RESERVA || 0) + 1,
+      );
+
+      setReservationInputs((current) => ({
+        ...current,
+        [`${source.contract.SEQCONTRATO}-${source.product.SEQPRODUTO}`]: allocationInputValue(sourceNext),
+      }));
+
+      if (destination && result.peso_destino != null) {
+        const destinationPrevious = Math.max(0, Number(destination.product.PESO_RESERVADO_MANUAL || 0));
+        const destinationNext = Math.max(0, Number(result.peso_destino));
+        applyManualReservationLocally(
+          destination.contract.SEQCONTRATO,
+          destination.product.SEQPRODUTO,
+          destinationNext,
+          destinationNext - destinationPrevious,
+          Number(destination.product.VERSAO_RESERVA || 0) + 1,
+        );
+        setReservationInputs((current) => ({
+          ...current,
+          [`${destination.contract.SEQCONTRATO}-${destination.product.SEQPRODUTO}`]: allocationInputValue(destinationNext),
+        }));
+      }
+
+      void loadPanel(true);
       return true;
     } catch (error) {
       toast.error(errorMessage(error));
-      await loadPanel(true, true, true);
+      void loadPanel(true);
       return false;
     } finally {
       setSaving(null);
@@ -892,10 +942,10 @@ export default function Contratos() {
         delete next[key];
         return next;
       });
-      await loadPanel(true, true, true);
+      void loadPanel(true);
     } catch (error) {
       toast.error(errorMessage(error));
-      await loadPanel(true, true, true);
+      void loadPanel(true);
     } finally {
       setSaving(null);
     }
@@ -907,7 +957,7 @@ export default function Contratos() {
       throw new Error(result.erros?.filter(Boolean).join(" ") || result.message || "Não foi possível distribuir o estoque pela fila.");
     }
     toast.success(result.peso_alocado > 0 ? result.message : message);
-    await loadPanel(true, true, true);
+    await loadPanel(true, false, false, true);
   };
 
   const addToProductQueue = async (productId: number, contractId: number) => {
@@ -928,7 +978,7 @@ export default function Contratos() {
       await refreshAfterQueueChange(productId, "Contrato incluído na fila; não havia estoque livre para distribuir.");
     } catch (error) {
       toast.error(errorMessage(error));
-      await loadPanel(true, true, true);
+      await loadPanel(true, false, false, true);
     } finally {
       setSaving(null);
     }
@@ -942,7 +992,7 @@ export default function Contratos() {
       await refreshAfterQueueChange(item.SEQPRODUTO, "Ordem da fila atualizada.");
     } catch (error) {
       toast.error(errorMessage(error));
-      await loadPanel(true, true, true);
+      await loadPanel(true, false, false, true);
     } finally {
       setSaving(null);
     }
@@ -971,7 +1021,7 @@ export default function Contratos() {
         ],
       }));
       toast.error(errorMessage(error));
-      await loadPanel(true, true, true);
+      await loadPanel(true, false, false, true);
     } finally {
       setSaving(null);
     }
@@ -1166,7 +1216,7 @@ export default function Contratos() {
               {workspaceView === "ALOCACAO" && selectedStockProduct !== null && <Button type="button" variant="outline" onClick={() => { setSelectedStockProduct(null); setPreferredAllocationContractId(null); }} className="h-11 border-[#8FB1CE] px-5 text-sm font-black text-[#173D6E] shadow-sm hover:bg-blue-50"><ChevronLeft className="mr-2 h-5 w-5" />Escolher outro produto</Button>}
               {!isContractOperations && (workspaceView === "ALOCACAO" || workspaceView === "ALOCADOS" || workspaceView === "REVISAR_DATAS") && <Button type="button" variant="outline" onClick={() => { setSelectedStockProduct(null); navigateToWorkspace("CONTRATOS", "/contratos"); }} className="border-[#AFC1D1] text-[#173D6E]"><FileSignature className="mr-2 h-4 w-4" />Ir para contratos</Button>}
               {!isContractOperations && workspaceView === "CONTRATOS" && <Button type="button" onClick={() => navigateToWorkspace("ALOCACAO", "/contratos/alocacao")} className="bg-[#173D6E] text-white hover:bg-[#0F3157]"><Boxes className="mr-2 h-4 w-4" />Ir para alocação de estoque</Button>}
-              {workspaceView === "VISAO_GERAL" && semVendaComSaldo.length > 0 && <Button type="button" onClick={() => { setSelectedStockProduct(null); setStockSearch(""); navigateToWorkspace("ALOCACAO", "/contratos/alocacao?modo=sem-venda"); }} className="h-12 border border-orange-800 bg-orange-700 px-4 text-left text-white shadow-md hover:bg-orange-800" title={`${formatKg(pesoSemVendaComSaldo)} livres aguardando direcionamento`}><AlertTriangle className="mr-2 h-5 w-5 shrink-0" /><span><span className="block text-xs font-black">{semVendaComSaldo.length} produto(s) sem venda já possuem contrato com saldo</span><span className="mt-0.5 block text-[10px] font-semibold text-orange-100">{formatKg(pesoSemVendaComSaldo)} livres · clique para direcionar</span></span></Button>}
+              {workspaceView === "VISAO_GERAL" && semVendaComSaldo.length > 0 && <Button type="button" onClick={() => { setSelectedStockProduct(null); setStockSearch(""); navigateToWorkspace("ALOCACAO", "/contratos/alocacao?modo=sem-venda"); }} className="h-12 border border-red-900 bg-red-700 px-4 text-left text-white shadow-md hover:bg-red-800" title={`${formatKg(pesoSemVendaComSaldo)} livres aguardando direcionamento`}><AlertTriangle className="mr-2 h-5 w-5 shrink-0" /><span><span className="block text-xs font-black">{semVendaComSaldo.length} produto(s) sem venda já possuem contrato com saldo</span><span className="mt-0.5 block text-[10px] font-semibold text-red-100">{formatKg(pesoSemVendaComSaldo)} livres · clique para direcionar</span></span></Button>}
               {workspaceView === "VISAO_GERAL" && <Button type="button" onClick={() => navigateToWorkspace("CONTRATOS", "/contratos")} className="bg-[#173D6E] text-white hover:bg-[#0F3157]"><FileSignature className="mr-2 h-4 w-4" />Ver contratos</Button>}
               {workspaceView === "CONTRATOS" && <Button type="button" variant="outline" onClick={() => navigateToWorkspace("CALENDARIO_EMBARQUE", "/contratos/calendario")} className="border-[#8FB1CE] text-[#173D6E] shadow-sm hover:bg-blue-50"><CalendarDays className="mr-2 h-4 w-4" />Calendário de embarques</Button>}
               {workspaceView === "CALENDARIO_EMBARQUE" && <Button type="button" variant="outline" onClick={() => navigateToWorkspace("CONTRATOS", "/contratos")} className="border-[#8FB1CE] text-[#173D6E] shadow-sm hover:bg-blue-50"><FileSignature className="mr-2 h-4 w-4" />Voltar para contratos</Button>}
@@ -1916,7 +1966,7 @@ function ContractsManagementLayout({
               return [
                 <TableRow key={`contract-${contract.SEQCONTRATO}`} className={`${selectedContract?.SEQCONTRATO === contract.SEQCONTRATO ? "bg-blue-50/80" : "hover:bg-[#F7FAFC]"}`}>
                   <TableCell><button type="button" onClick={() => selectContract(contract)} className="flex h-8 w-8 items-center justify-center rounded-md border border-[#B8CAD9] bg-white text-[#174A78]">{isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</button></TableCell>
-                  <TableCell><button type="button" onClick={() => selectContract(contract)} className="font-mono text-xs font-black text-blue-700 hover:underline">{contract.NROCONTRATO}</button></TableCell>
+                  <TableCell><button type="button" onClick={() => selectContract(contract)} className="font-mono text-xs font-black text-blue-700 hover:underline">{contract.NROCONTRATO}</button><ManipulatedWeightFlag contract={contract} compact /></TableCell>
                   <TableCell><p className="max-w-[250px] truncate text-xs font-bold text-[#263F58]" title={contract.NOMERAZAO}>{contract.NOMERAZAO}</p><p className="mt-0.5 text-[10px] text-[#72869A]">{contract.PAISDESTINO || "País não informado"}</p></TableCell>
                   <TableCell><Input type="date" disabled={!configured || saving === `config-${contract.SEQCONTRATO}`} value={inputDate(contract.DTA_EMBARQUE_PLANEJADA)} onChange={(event) => void onSaveConfig(contract, { DTA_EMBARQUE_PLANEJADA: event.target.value })} className="h-8 min-w-[136px] text-xs" /></TableCell>
                   <TableCell>{contract.EM_EXPEDICAO ? <button type="button" onClick={() => onExpedition(contract)} className="rounded-full border border-cyan-200 bg-cyan-50 px-2 py-1 text-[9px] font-black uppercase text-cyan-800">Em expedição</button> : risk ? <button type="button" onClick={() => setRiskContract(contract)} className="rounded-full border border-red-200 bg-red-50 px-2 py-1 text-[9px] font-black uppercase text-red-700 transition hover:bg-red-100" title="Ver motivo do risco">Em risco</button> : <span className={`rounded-full border px-2 py-1 text-[9px] font-black uppercase ${coverage >= 98 ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-amber-200 bg-amber-50 text-amber-800"}`}>{coverage >= 98 ? "Atendido" : contract.STATUS_ERP || "Parcial"}</span>}</TableCell>
@@ -2257,11 +2307,20 @@ function OverviewMetric({ icon: Icon, label, value, tone }: { icon: typeof FileS
   return <Card className="border-[#CBD8E3] shadow-[0_5px_16px_rgba(23,61,110,0.06)]"><CardContent className="flex min-h-[96px] items-center gap-3 p-4"><span className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${tones[tone]}`}><Icon className="h-5 w-5" /></span><div className="min-w-0"><p className="truncate text-xs font-black uppercase tracking-wide text-[#60758A]">{label}</p><p className={`mt-1 truncate text-2xl font-black leading-none ${tone === "red" ? "text-red-700" : tone === "green" ? "text-emerald-700" : "text-[#102F53]"}`}>{value}</p></div></CardContent></Card>;
 }
 
-function ActivityDayDots({ dates, selectedDate, onSelect, countForDate }: { dates: string[]; selectedDate: string; onSelect: (date: string) => void; countForDate: (date: string) => number }) {
+function ActivityDayDots({ dates, selectedDate, onSelect, countForDate, alertType }: { dates: string[]; selectedDate: string; onSelect: (date: string) => void; countForDate: (date: string) => number; alertType: "INCLUSAO" | "ALTERACAO" }) {
+  const [readDates, setReadDates] = useState<Set<string>>(new Set());
+  useEffect(() => { void contractsApi.listAlertReads().then((result) => setReadDates(new Set(result.leituras.filter((item) => item.TIPO === alertType).map((item) => localDateKey(item.DATA_REFERENCIA))))).catch(() => undefined); }, [alertType]);
+  const selectDate = (date: string) => {
+    onSelect(date);
+    if (countForDate(date) <= 0 || readDates.has(date)) return;
+    setReadDates((current) => new Set(current).add(date));
+    void contractsApi.markAlertRead(alertType, date).catch(() => undefined);
+  };
   return <div className="flex items-center gap-1.5" aria-label="Selecionar dia"><span className="mr-1 hidden text-[9px] font-black uppercase tracking-wider text-[#71869A] sm:inline">Dias</span>{dates.map((date) => {
     const selected = date === selectedDate;
     const count = countForDate(date);
-    return <button key={date} type="button" onClick={() => onSelect(date)} title={`${activityDateLabel(date)} · ${count} registro(s)`} aria-label={`Mostrar ${activityDateLabel(date)}, ${count} registro(s)`} aria-pressed={selected} className={`relative flex h-9 w-9 items-center justify-center rounded-full border text-[11px] font-black transition ${selected ? "border-[#173D6E] bg-[#173D6E] text-white shadow-sm ring-2 ring-blue-100" : count > 0 ? "border-[#9FB5C8] bg-white text-[#244B70] hover:border-[#245A8D] hover:bg-blue-50" : "border-[#D4DEE7] bg-[#F2F5F7] text-[#9AA8B5]"}`}><span>{activityDateDay(date)}</span>{count > 0 && <span className={`absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ${selected ? "bg-emerald-400" : "bg-[#D15A2A]"}`} />}</button>;
+    const unread = count > 0 && !readDates.has(date);
+    return <button key={date} type="button" onClick={() => selectDate(date)} title={`${activityDateLabel(date)} · ${count} registro(s)${unread ? " · novo" : ""}`} aria-label={`Mostrar ${activityDateLabel(date)}, ${count} registro(s)`} aria-pressed={selected} className={`relative flex h-9 w-9 items-center justify-center rounded-full border text-[11px] font-black transition ${selected ? "border-[#173D6E] bg-[#173D6E] text-white shadow-sm ring-2 ring-blue-100" : count > 0 ? "border-[#9FB5C8] bg-white text-[#244B70] hover:border-[#245A8D] hover:bg-blue-50" : "border-[#D4DEE7] bg-[#F2F5F7] text-[#9AA8B5]"}`}><span>{activityDateDay(date)}</span>{unread && <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-[#D11F3A]" />}</button>;
   })}</div>;
 }
 
@@ -2276,13 +2335,13 @@ function RecentInclusionsPanel({ contracts, onOpenContract }: { contracts: Expor
   return <><Card className="overflow-hidden border-[#BFCFDC] shadow-[0_6px_18px_rgba(23,61,110,0.06)]"><CardContent className="p-0">
     <div className="flex flex-col gap-3 border-b border-[#DCE5ED] bg-[#F7F9FB] px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
       <div><h2 className="flex items-center gap-2 text-base font-black text-[#102F53]"><CalendarDays className="h-5 w-5 text-[#245A8D]" />Contratos incluídos recentemente</h2><p className="mt-1 text-[11px] font-semibold text-[#667B90]">{activityDateLabel(selectedDate)} · {filteredContracts.length} contrato(s) incluído(s).</p></div>
-      <ActivityDayDots dates={dateOptions} selectedDate={selectedDate} onSelect={setSelectedDate} countForDate={countForDate} />
+      <ActivityDayDots dates={dateOptions} selectedDate={selectedDate} onSelect={setSelectedDate} countForDate={countForDate} alertType="INCLUSAO" />
     </div>
     <div className="max-h-[310px] overflow-auto">
       {filteredContracts.length === 0 ? <EmptyOverviewState label={`Nenhum contrato incluído em ${activityDateLabel(selectedDate).toLowerCase()}.`} /> : filteredContracts.map((contract) => {
         const inclusionDate = contract.DATA_INCLUSAO_ERP || contract.DTACONTRATO;
         return <button key={contract.SEQCONTRATO} type="button" onClick={() => setSelected(contract)} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-4 border-b border-[#E2E9EF] px-5 py-4 text-left transition last:border-b-0 hover:bg-[#EDF4F9]">
-          <span className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="font-mono text-xl font-black leading-none text-[#15508A]">{contract.NROCONTRATO}</span><span className="rounded bg-[#E6EDF3] px-2 py-1 text-[9px] font-black uppercase text-[#405D79]">{activityDateLabel(selectedDate)}</span></span></span>
+          <span className="min-w-0"><span className="flex flex-wrap items-center gap-2"><span className="font-mono text-xl font-black leading-none text-[#15508A]">{contract.NROCONTRATO}</span><ManipulatedWeightFlag contract={contract} /><span className="rounded bg-[#E6EDF3] px-2 py-1 text-[9px] font-black uppercase text-[#405D79]">{activityDateLabel(selectedDate)}</span></span></span>
           <span className="shrink-0 text-right"><span className="block text-xs font-black text-[#173D6E]">{formatDate(inclusionDate)}</span><span className="mt-1 block text-[10px] font-bold text-[#71869A]">Ver informações <ChevronRight className="ml-1 inline h-3.5 w-3.5" /></span></span>
         </button>;
       })}
@@ -2311,10 +2370,10 @@ function ContractChangesPanel({ contracts, onOpenContract }: { contracts: Export
     DATA_ULTIMA_MODIFICACAO: changes[0]?.DATA_HORA || null,
   });
   return <><Card className="overflow-hidden border-[#BFCFDC] shadow-[0_6px_18px_rgba(23,61,110,0.06)]"><CardContent className="p-0">
-    <div className="flex flex-col gap-3 border-b border-[#DCE5ED] bg-[#F7F9FB] px-5 py-4 sm:flex-row sm:items-center sm:justify-between"><div><h2 className="flex items-center gap-2 text-base font-black text-[#102F53]"><RefreshCw className="h-5 w-5 text-[#245A8D]" />Alterações de contratos</h2><p className="mt-1 text-[11px] font-semibold text-[#667B90]">{activityDateLabel(selectedDate)} · {filteredContracts.length} contrato(s) · {countForDate(selectedDate)} alteração(ões).</p></div><ActivityDayDots dates={dateOptions} selectedDate={selectedDate} onSelect={setSelectedDate} countForDate={countForDate} /></div>
+    <div className="flex flex-col gap-3 border-b border-[#DCE5ED] bg-[#F7F9FB] px-5 py-4 sm:flex-row sm:items-center sm:justify-between"><div><h2 className="flex items-center gap-2 text-base font-black text-[#102F53]"><RefreshCw className="h-5 w-5 text-[#245A8D]" />Alterações de contratos</h2><p className="mt-1 text-[11px] font-semibold text-[#667B90]">{activityDateLabel(selectedDate)} · {filteredContracts.length} contrato(s) · {countForDate(selectedDate)} alteração(ões).</p></div><ActivityDayDots dates={dateOptions} selectedDate={selectedDate} onSelect={setSelectedDate} countForDate={countForDate} alertType="ALTERACAO" /></div>
     <div className="max-h-[310px] overflow-auto">
       {filteredContracts.length === 0 ? <EmptyOverviewState label={`Nenhuma alteração de peso ou produto em ${activityDateLabel(selectedDate).toLowerCase()}.`} /> : filteredContracts.map(({ contract, changes }) => <button key={contract.SEQCONTRATO} type="button" onClick={() => selectContract(contract, changes)} className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-4 border-b border-[#E2E9EF] px-5 py-4 text-left transition last:border-b-0 hover:bg-[#EDF4F9]">
-        <span className="font-mono text-xl font-black leading-none text-[#15508A]">{contract.NROCONTRATO}</span>
+        <span className="flex flex-wrap items-center gap-2"><span className="font-mono text-xl font-black leading-none text-[#15508A]">{contract.NROCONTRATO}</span><ManipulatedWeightFlag contract={contract} /></span>
         <span className="shrink-0 text-right"><span className="block text-xs font-black text-[#173D6E]">{changes.length} alteração(ões)</span><span className="mt-1 block text-[10px] font-bold text-[#71869A]">{formatDateTime(changes[0]?.DATA_HORA)} <ChevronRight className="ml-1 inline h-3.5 w-3.5" /></span></span>
       </button>)}
     </div>
@@ -2327,7 +2386,7 @@ function ContractQuickInfoDialog({ contract, mode, changeDate, onClose, onOpenCo
   const changeLabel = (category: string) => category === "PESO_ALTERADO" ? "Peso alterado" : category === "PRODUTO_ADICIONADO" ? "Produto incluído" : category === "PRODUTO_REMOVIDO" ? "Produto retirado" : "Código do produto alterado";
   if (!contract) return null;
   const inclusionDate = contract.DATA_INCLUSAO_ERP || contract.DTACONTRATO;
-  return <Dialog open onOpenChange={(open) => !open && onClose()}><DialogContent className="max-w-2xl border-[#AFC1D1]"><DialogHeader><DialogTitle className="font-mono text-2xl font-black text-[#15508A]">Contrato {contract.NROCONTRATO}</DialogTitle><DialogDescription className="text-sm font-semibold text-[#526A80]">{contract.NOMERAZAO}</DialogDescription></DialogHeader>
+  return <Dialog open onOpenChange={(open) => !open && onClose()}><DialogContent className="max-w-2xl border-[#AFC1D1]"><DialogHeader><DialogTitle className="flex flex-wrap items-center gap-2 font-mono text-2xl font-black text-[#15508A]"><span>Contrato {contract.NROCONTRATO}</span><ManipulatedWeightFlag contract={contract} /></DialogTitle><DialogDescription className="text-sm font-semibold text-[#526A80]">{contract.NOMERAZAO}</DialogDescription></DialogHeader>
     <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4"><QuickInfo label="Incluído em" value={formatDateTime(inclusionDate)} /><QuickInfo label="Usuário da inclusão" value={contract.USUARIO_INCLUSAO_ERP || "Não informado"} /><QuickInfo label="Peso contratado" value={formatKg(contract.PESO_TOTAL)} /><QuickInfo label="Embarque" value={formatDate(contract.DTA_EMBARQUE_PLANEJADA || contract.DTA_EMBARQUE_ERP)} /></div>
     {mode === "ALTERACAO" && <div className="mt-2"><div className="mb-2 flex items-center justify-between"><h3 className="text-sm font-black text-[#102F53]">Alterações registradas em {changeDate ? activityDateLabel(changeDate).toLowerCase() : "hoje"}</h3><span className="rounded-full bg-[#173D6E] px-2.5 py-1 text-[10px] font-black text-white">{contract.QTD_MODIFICACOES_HOJE || 0}</span></div><div className="max-h-[320px] space-y-2 overflow-auto">{(contract.MODIFICACOES_HOJE || []).map((change) => <div key={change.SEQOCORRENCIA} className="rounded-xl border border-[#D4E0E9] bg-[#F8FAFC] p-3"><div className="flex flex-wrap items-center justify-between gap-2"><span className="rounded-full bg-[#E4EDF5] px-2 py-1 text-[9px] font-black uppercase text-[#244B70]">{changeLabel(change.CATEGORIA)}</span><span className="text-[10px] font-black text-[#526A80]">{formatDateTime(change.DATA_HORA)}</span></div><p className="mt-2 text-xs font-semibold leading-5 text-[#405D79]">{change.RESUMO}</p><p className="mt-1 text-[9px] font-bold text-[#7890A5]">{change.USUARIO || "Usuário não informado"}{change.SEQPRODUTO ? ` · Produto ${change.SEQPRODUTO}` : ""}</p></div>)}</div></div>}
     <div className="mt-2 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end"><Button type="button" variant="outline" onClick={onClose}>Fechar</Button><Button type="button" onClick={() => onOpenContract(contract)} className="bg-[#173D6E] text-white hover:bg-[#102F53]">Abrir contrato completo</Button></div>

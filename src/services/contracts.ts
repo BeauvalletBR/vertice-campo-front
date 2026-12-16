@@ -37,6 +37,9 @@ export interface ContractStockLot {
 
 export interface ContractProduct {
   SEQPRODUTO: number; DESCRICAO: string; PESOCONTRATO: number;
+  PESOCONTRATO_ERP?: number; PESO_MANIPULADO?: boolean;
+  PESO_AJUSTE_MOTIVO?: string | null; PESO_AJUSTE_VERSAO?: number | null;
+  PESO_AJUSTADO_POR?: string | null; PESO_AJUSTADO_EM?: string | null;
   VLRUNITARIO?: number | null; PTAX?: number | null; VLRUNITREAL?: number | null;
   PESO_DISPONIVEL_ERP: number; PESO_RESERVADO_TOTAL_VERTICE: number;
   PESO_RESERVADO_CONTRATO: number; PESO_RESERVADO_MANUAL: number;
@@ -93,6 +96,7 @@ export interface ExportContract {
   PESO_EXPEDIDO?: number; EM_EXPEDICAO?: boolean; COBERTURA_EXPEDICAO_PCT?: number;
   PRAZO_DIAS?: number | null; PREVISAO_TERMINO_PRODUCAO?: string | null;
   DIAS_PREVISTOS_PRODUCAO?: number | null; PRODUTOS: ContractProduct[];
+  PESO_MANIPULADO?: boolean; QTD_PESOS_MANIPULADOS?: number;
 }
 
 export interface ContractModification {
@@ -137,10 +141,13 @@ export interface PcpConfig {
   ID_PCP_CONFIG?: number | null; VIGENCIA?: string | null;
   ARROBA_MEDIA: number; QTD_ANIMAIS_DIA: number; QUEBRA_FRIO_PCT: number;
   PCT_TRASEIRO: number; PCT_DIANTEIRO: number; PCT_PONTA_AGULHA: number;
-  PCT_EXPORTACAO: number;
+  PCT_EXPORTACAO: number; PCT_CHINA_SEMANA?: number;
   PCT_PRODUCAO_CONGELADO: number; PCT_PRODUCAO_RESFRIADO: number;
   ALERTA_CONGELADO_KG: number; LIMITE_CONGELADO_KG: number;
   ALERTA_RESFRIADO_KG: number; LIMITE_RESFRIADO_KG: number; VERSAO?: number | null;
+  OCULTAR_CONTRATOS_HOJE?: "S" | "N";
+  IGNORAR_PROD_HOJE_CONG?: "S" | "N";
+  IGNORAR_PROD_HOJE_RESF?: "S" | "N";
 }
 
 export interface PcpProductProjection extends ContractProduct {
@@ -160,6 +167,7 @@ export interface PcpRecommendation {
   SEQCONTRATO: number; NROCONTRATO: string; CLIENTE: string; PAIS?: string | null;
   PRIORIDADE: string; STATUS_OPERACIONAL?: string | null;
   DATA_EMBARQUE?: string | null; PRAZO_DIAS?: number | null;
+  PESO_MANIPULADO?: boolean; QTD_PESOS_MANIPULADOS?: number;
   PESO_TOTAL: number; PESO_COBERTO: number; PESO_ATRELADO_BRUTO: number;
   PESO_EXCEDENTE_VINCULADO: number; FALTANTE_PRODUZIR: number;
   COBERTURA_PCT: number; DIAS_ESTIMADOS?: number | null;
@@ -217,6 +225,7 @@ export interface ContractsPanelResponse {
   fila_produto_configurada?: boolean;
   fila_produtos?: ContractProductQueueItem[];
   op_liberacao_configurada?: boolean;
+  ajustes_operacionais_configurados?: boolean;
 }
 
 export interface ContractProductQueueItem {
@@ -341,13 +350,20 @@ export const contractsApi = {
       pct_traseiro: payload.PCT_TRASEIRO, pct_dianteiro: payload.PCT_DIANTEIRO,
       pct_ponta_agulha: payload.PCT_PONTA_AGULHA,
       pct_exportacao: payload.PCT_EXPORTACAO,
+      pct_china_semana: payload.PCT_CHINA_SEMANA ?? 0,
       pct_producao_congelado: payload.PCT_PRODUCAO_CONGELADO,
       pct_producao_resfriado: payload.PCT_PRODUCAO_RESFRIADO,
       alerta_congelado_kg: payload.ALERTA_CONGELADO_KG, limite_congelado_kg: payload.LIMITE_CONGELADO_KG,
       alerta_resfriado_kg: payload.ALERTA_RESFRIADO_KG, limite_resfriado_kg: payload.LIMITE_RESFRIADO_KG,
+      ocultar_contratos_incluidos_hoje: payload.OCULTAR_CONTRATOS_HOJE === "S",
+      desconsiderar_producao_hoje_congelado: payload.IGNORAR_PROD_HOJE_CONG !== "N",
+      desconsiderar_producao_hoje_resfriado: payload.IGNORAR_PROD_HOJE_RESF !== "N",
       versao: payload.VERSAO,
     }),
   }),
+  saveContractWeight: (payload: { seqcontrato: number; seqproduto: number; peso_ajustado: number; motivo?: string | null; ativo: boolean; versao?: number | null }) => request<{ success: boolean; message: string }>("/contratos/peso-ajuste", { method: "PUT", body: JSON.stringify(payload) }),
+  listAlertReads: () => request<{ configurado: boolean; leituras: Array<{ TIPO: "INCLUSAO" | "ALTERACAO"; DATA_REFERENCIA: string; VISUALIZADO_EM: string }> }>("/contratos/avisos/leituras"),
+  markAlertRead: (tipo: "INCLUSAO" | "ALTERACAO", dataReferencia: string) => request<{ success: boolean }>("/contratos/avisos/leitura", { method: "PUT", body: JSON.stringify({ tipo, data_referencia: dataReferencia }) }),
   importSpreadsheet: async (file: File, apply = false) => {
     const headers = getAuthHeaders(false) as Record<string, string>;
     headers["Content-Type"] = "application/octet-stream";

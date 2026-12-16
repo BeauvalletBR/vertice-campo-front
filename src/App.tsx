@@ -57,6 +57,7 @@ import ProjecaoPecasConfiguracao from "./pages/ProjecaoPecasConfiguracao";
 import PedidosMi from "./pages/PedidosMi";
 import UserManagement from "./pages/UserManagement";
 import RendimentoModule from "./modules/rendimento/RendimentoModule";
+import ConsultaCnpj from "./pages/ConsultaCnpj";
 import {
   BloqueioProducao,
   DesbloqueioProducao,
@@ -225,6 +226,10 @@ function ProtectedLayout() {
 
               <Route element={<ProtectedRoute {...APP_ROUTE_ACCESS.rendimento} />}>
                 <Route path="/rendimento/*" element={<RendimentoModule />} />
+              </Route>
+
+              <Route element={<ProtectedRoute {...APP_ROUTE_ACCESS.consultaCnpj} />}>
+                <Route path="/consulta-cnpj" element={<ConsultaCnpj />} />
               </Route>
 
               <Route element={<ProtectedRoute {...APP_ROUTE_ACCESS.qualidade} />}>

@@ -64,6 +64,11 @@ export interface ProjecaoPecasMateriaPrima {
   QUANTIDADE_DISPONIVEL: number;
   PESO_LIQUIDO_DISPONIVEL: number;
   QUARTEIO: string;
+  SEQCAMARA?: number | null;
+  CAMARA?: string | null;
+  SEM_CAMARA?: boolean;
+  CAMARA_REDUZIDA?: string | null;
+  ENDERECO_CAMARA?: string | null;
 }
 
 export interface ProjecaoPecasDataDisponivel {
@@ -72,6 +77,9 @@ export interface ProjecaoPecasDataDisponivel {
   QUANTIDADE_DISPONIVEL: number;
   TIPOS_PRODUTO: number;
   PESO_LIQUIDO: number;
+  SEQCAMARA?: number | null;
+  CAMARA?: string | null;
+  CAMARA_REDUZIDA?: string | null;
 }
 
 export interface ProjecaoPecasClassificacao {
@@ -137,9 +145,13 @@ export interface ProjecaoPecasGrupoProjetado {
 }
 
 export interface ProjecaoPecasProjecaoResponse {
-  DTAABATE: string;
+  DTAABATE?: string | null;
+  DATAS_ABATE?: string[];
   QUARTEIO: string;
   PADRAO_CORTE: string;
+  SEQCAMARA?: number | null;
+  SEM_CAMARA?: boolean;
+  CAMARA?: string | null;
   TOTAL_CORTES: number;
   QUANTIDADE_DISPONIVEL: number;
   PESO_LIQUIDO_DISPONIVEL: number;
@@ -309,6 +321,8 @@ export async function gerarProjecaoMateriasPrimas(
   dataAbate: string,
   quarteio: "" | "DIANTEIRO" | "TRASEIRO" | "PONTA DE AGULHA",
   padraoCorte = "ELEGIVEIS",
+  seqcamara?: number,
+  semCamara = false,
 ): Promise<ProjecaoPecasProjecaoResponse> {
   const response = await fetch(getBackendUrl("/projecao-pecas/projecao"), {
     method: "POST",
@@ -317,6 +331,8 @@ export async function gerarProjecaoMateriasPrimas(
       data_abate: dataAbate,
       quarteio: quarteio || null,
       padrao_corte: padraoCorte,
+      seqcamara: seqcamara || null,
+      sem_camara: semCamara,
     }),
   });
   if (response.status === 401) window.dispatchEvent(new Event("sessao-expirada"));

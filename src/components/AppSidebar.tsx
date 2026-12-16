@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ChevronDown,
   FileSignature,
+  FileSearch,
   FlaskConical,
   Folder,
   LayoutDashboard,
@@ -101,6 +102,7 @@ export function AppSidebar() {
   const isProjecaoPecasActive = location.pathname.startsWith("/projecao-pecas");
   const isPedidosMiActive = location.pathname.startsWith("/pedidos-mi");
   const isRendimentoActive = location.pathname.startsWith("/rendimento");
+  const isConsultaCnpjActive = location.pathname.startsWith("/consulta-cnpj");
   const isQualidadeActive = location.pathname.startsWith("/qualidade");
   const activeGroupId = isUsuariosActive
     ? "gerenciamento"
@@ -116,6 +118,8 @@ export function AppSidebar() {
           ? "projecao-pecas"
         : isRendimentoActive
           ? "rendimento"
+        : isConsultaCnpjActive
+          ? "controladoria"
         : isQualidadeActive
           ? "qualidade"
           : "campo";
@@ -129,6 +133,7 @@ export function AppSidebar() {
     "projecao-pecas": activeGroupId === "projecao-pecas",
     "pedidos-mi": activeGroupId === "pedidos-mi",
     rendimento: activeGroupId === "rendimento",
+    controladoria: activeGroupId === "controladoria",
     qualidade: activeGroupId === "qualidade",
   });
 
@@ -374,6 +379,20 @@ export function AppSidebar() {
               access: APP_ROUTE_ACCESS.contratos,
             },
           ],
+        },
+      ],
+    },
+    {
+      id: "controladoria",
+      title: "Controladoria",
+      icon: FileSearch,
+      items: [
+        {
+          id: "consulta-cnpj",
+          title: "Consulta CNPJ",
+          url: "/consulta-cnpj",
+          icon: FileSearch,
+          access: APP_ROUTE_ACCESS.consultaCnpj,
         },
       ],
     },

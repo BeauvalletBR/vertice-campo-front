@@ -18,20 +18,22 @@ import {
 
 type Quarteio = "" | "DIANTEIRO" | "TRASEIRO" | "PONTA DE AGULHA";
 
-const PROJECAO_STORAGE_KEY = "vertice:projecao-pecas:projecao";
+const PROJECAO_STORAGE_KEY = "vertice:projecao-pecas:projecao:v2";
 
 interface ProjecaoPersistida {
   dataAbate: string;
   quarteio: Quarteio;
   padraoCorte: string;
+  seqCamara: string;
   projecao: ProjecaoPecasProjecaoResponse | null;
 }
 
 const carregarProjecaoPersistida = (): ProjecaoPersistida => {
   const estadoPadrao: ProjecaoPersistida = {
     dataAbate: "",
-    quarteio: "",
+    quarteio: "TRASEIRO",
     padraoCorte: "ELEGIVEIS",
+    seqCamara: "",
     projecao: null,
   };
   try {
@@ -55,17 +57,24 @@ export default function ProjecaoPecasProjecao() {
   const [dataAbate, setDataAbate] = useState(estadoInicial.dataAbate);
   const [quarteio, setQuarteio] = useState<Quarteio>(estadoInicial.quarteio);
   const [padraoCorte, setPadraoCorte] = useState(estadoInicial.padraoCorte);
+  const [seqCamara, setSeqCamara] = useState(estadoInicial.seqCamara);
   const [projecao, setProjecao] = useState<ProjecaoPecasProjecaoResponse | null>(estadoInicial.projecao);
   const [carregando, setCarregando] = useState(false);
   const [datasDisponiveis, setDatasDisponiveis] = useState<ProjecaoPecasDataDisponivel[]>([]);
   const [carregandoDatas, setCarregandoDatas] = useState(true);
 
+  const selecionarCamara = (valor: string) => {
+    setSeqCamara(valor);
+    setDataAbate("");
+    setProjecao(null);
+  };
+
   useEffect(() => {
     sessionStorage.setItem(
       PROJECAO_STORAGE_KEY,
-      JSON.stringify({ dataAbate, quarteio, padraoCorte, projecao }),
+      JSON.stringify({ dataAbate, quarteio, padraoCorte, seqCamara, projecao }),
     );
-  }, [dataAbate, quarteio, padraoCorte, projecao]);
+  }, [dataAbate, quarteio, padraoCorte, seqCamara, projecao]);
 
   useEffect(() => {
     let ativo = true;
@@ -85,13 +94,19 @@ export default function ProjecaoPecasProjecao() {
   }, []);
 
   const gerar = async () => {
-    if (!dataAbate) {
-      toast.warning("Selecione a data de abate.");
+    if (!dataAbate && !seqCamara) {
+      toast.warning("Selecione uma câmara ou uma data de abate.");
       return;
     }
     setCarregando(true);
     try {
-      setProjecao(await gerarProjecaoMateriasPrimas(dataAbate, quarteio, padraoCorte));
+      setProjecao(await gerarProjecaoMateriasPrimas(
+        dataAbate,
+        quarteio,
+        padraoCorte,
+        seqCamara && seqCamara !== "SEM_CAMARA" ? Number(seqCamara) : undefined,
+        seqCamara === "SEM_CAMARA",
+      ));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Não foi possível gerar a projeção.");
     } finally {
@@ -114,9 +129,13 @@ export default function ProjecaoPecasProjecao() {
           <DatasDisponiveis
             datas={datasDisponiveis}
             carregando={carregandoDatas}
+            seqCamara={seqCamara}
+            onSelecionarCamara={selecionarCamara}
             onSelecionar={(item) => {
               setDataAbate(item.DTAABATE.slice(0, 10));
               setQuarteio(item.QUARTEIO === "OUTROS" ? "" : item.QUARTEIO as Quarteio);
+              setSeqCamara(item.SEQCAMARA == null ? "SEM_CAMARA" : String(item.SEQCAMARA));
+              setProjecao(null);
             }}
           />
         </header>
@@ -127,14 +146,22 @@ export default function ProjecaoPecasProjecao() {
         </div>
 
         <Card className="mt-5 border-[#CBD8E3] bg-white shadow-sm">
-          <CardContent className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5 xl:grid-cols-[minmax(190px,0.8fr)_minmax(190px,0.8fr)_minmax(260px,1.15fr)_auto] xl:items-end">
+          <CardContent className="grid gap-4 p-4 sm:grid-cols-2 sm:p-5 xl:grid-cols-[minmax(170px,0.75fr)_minmax(170px,0.75fr)_minmax(210px,0.9fr)_minmax(240px,1.1fr)_auto] xl:items-end">
             <label className="space-y-1.5">
               <span className="text-[10px] font-black uppercase tracking-[0.1em] text-[#526A80]">Data de abate</span>
-              <Input type="date" value={dataAbate} onChange={(event) => setDataAbate(event.target.value)} />
+              <Input type="date" value={dataAbate} onChange={(event) => { setDataAbate(event.target.value); setProjecao(null); }} />
+            </label>
+            <label className="space-y-1.5">
+              <span className="text-[10px] font-black uppercase tracking-[0.1em] text-[#526A80]">Câmara</span>
+              <select value={seqCamara} onChange={(event) => selecionarCamara(event.target.value)} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-bold text-[#173D6E] ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <option value="">Todas as câmaras</option>
+                {[...new Map(datasDisponiveis.filter((item) => item.SEQCAMARA != null).map((item) => [String(item.SEQCAMARA), item])).values()].sort((a, b) => String(a.CAMARA_REDUZIDA || a.CAMARA || a.SEQCAMARA).localeCompare(String(b.CAMARA_REDUZIDA || b.CAMARA || b.SEQCAMARA), "pt-BR")).map((item) => <option key={item.SEQCAMARA} value={String(item.SEQCAMARA)}>{item.CAMARA_REDUZIDA || item.CAMARA || `Câmara ${item.SEQCAMARA}`}</option>)}
+                {datasDisponiveis.some((item) => item.SEQCAMARA == null) && <option value="SEM_CAMARA">Sem câmara</option>}
+              </select>
             </label>
             <label className="space-y-1.5">
               <span className="text-[10px] font-black uppercase tracking-[0.1em] text-[#526A80]">Quarteio</span>
-              <select value={quarteio} onChange={(event) => setQuarteio(event.target.value as Quarteio)} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-bold text-[#173D6E] ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <select value={quarteio} onChange={(event) => { setQuarteio(event.target.value as Quarteio); setProjecao(null); }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-bold text-[#173D6E] ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <option value="">Todos os cortes</option>
                 <option value="DIANTEIRO">Dianteiro</option>
                 <option value="TRASEIRO">Traseiro</option>
@@ -143,71 +170,201 @@ export default function ProjecaoPecasProjecao() {
             </label>
             <label className="space-y-1.5">
               <span className="text-[10px] font-black uppercase tracking-[0.1em] text-[#526A80]">Padrão de corte</span>
-              <select value={padraoCorte} onChange={(event) => setPadraoCorte(event.target.value)} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-bold text-[#173D6E] ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <select value={padraoCorte} onChange={(event) => { setPadraoCorte(event.target.value); setProjecao(null); }} className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm font-bold text-[#173D6E] ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <option value="ELEGIVEIS">Produtivos (sem TFRIO e CONSERVA)</option>
                 <option value="TODOS">Todos</option>
               </select>
             </label>
-            <Button onClick={gerar} disabled={carregando} className="h-10 min-w-48 bg-[#174A78] font-black hover:bg-[#123B61]">
+            <Button onClick={gerar} disabled={carregando || (!dataAbate && !seqCamara)} className="h-10 min-w-48 bg-[#174A78] font-black hover:bg-[#123B61]">
               {carregando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PackageSearch className="mr-2 h-4 w-4" />}
-              {carregando ? "Consultando..." : "Gerar projeção"}
+              {carregando ? "Consultando..." : dataAbate ? "Gerar projeção" : seqCamara ? "Analisar toda a câmara" : "Selecione uma câmara"}
             </Button>
           </CardContent>
         </Card>
 
-        {projecao ? <ResultadoProjecao projecao={projecao} /> : (
-          <Card className="mt-4 border-[#CBD8E3] bg-white shadow-sm"><CardContent className="flex min-h-56 flex-col items-center justify-center text-center text-[#6B7F92]"><CalendarDays className="h-9 w-9 text-[#9BB0C2]" /><p className="mt-3 font-bold">Selecione a data de abate para consultar os cortes disponíveis.</p></CardContent></Card>
+        {projecao ? <ResultadoProjecao projecao={projecao} /> : seqCamara && !dataAbate ? (
+          <AnaliseCamara
+            datas={datasDisponiveis}
+            seqCamara={seqCamara}
+            quarteio={quarteio}
+            onSelecionarData={(data) => {
+              setDataAbate(data);
+              setProjecao(null);
+            }}
+          />
+        ) : (
+          <Card className="mt-4 border-[#CBD8E3] bg-white shadow-sm"><CardContent className="flex min-h-56 flex-col items-center justify-center text-center text-[#6B7F92]"><CalendarDays className="h-9 w-9 text-[#9BB0C2]" /><p className="mt-3 font-bold">Escolha uma câmara acima e depois selecione uma das datas de abate disponíveis.</p></CardContent></Card>
         )}
       </div>
     </div>
   );
 }
 
+function AnaliseCamara({
+  datas,
+  seqCamara,
+  quarteio,
+  onSelecionarData,
+}: {
+  datas: ProjecaoPecasDataDisponivel[];
+  seqCamara: string;
+  quarteio: Quarteio;
+  onSelecionarData: (data: string) => void;
+}) {
+  const registros = datas.filter((item) => {
+    const chave = item.SEQCAMARA == null ? "SEM_CAMARA" : String(item.SEQCAMARA);
+    return chave === seqCamara && (!quarteio || item.QUARTEIO === quarteio);
+  });
+  const referencia = registros[0] || datas.find((item) => (item.SEQCAMARA == null ? "SEM_CAMARA" : String(item.SEQCAMARA)) === seqCamara);
+  const nome = referencia?.CAMARA_REDUZIDA || referencia?.CAMARA || (seqCamara === "SEM_CAMARA" ? "Sem câmara" : `Câmara ${seqCamara}`);
+  const porData = [...registros.reduce((mapa, item) => {
+    const data = item.DTAABATE.slice(0, 10);
+    const atual = mapa.get(data) || { data, quantidade: 0, peso: 0, cortes: 0, quarteios: new Set<string>() };
+    atual.quantidade += Number(item.QUANTIDADE_DISPONIVEL || 0);
+    atual.peso += Number(item.PESO_LIQUIDO || 0);
+    atual.cortes += Number(item.TIPOS_PRODUTO || 0);
+    atual.quarteios.add(item.QUARTEIO);
+    mapa.set(data, atual);
+    return mapa;
+  }, new Map<string, { data: string; quantidade: number; peso: number; cortes: number; quarteios: Set<string> }>()).values()]
+    .sort((a, b) => b.data.localeCompare(a.data));
+  const totalPecas = porData.reduce((total, item) => total + item.quantidade, 0);
+  const totalPeso = porData.reduce((total, item) => total + item.peso, 0);
+
+  return (
+    <Card className="mt-4 overflow-hidden border-[#B9CCDA] bg-white shadow-sm">
+      <div className="border-b border-[#D5E0E9] bg-[#173D6E] px-5 py-4 text-white">
+        <p className="text-[10px] font-black uppercase tracking-[0.14em] text-[#C8DCEA]">Análise consolidada da câmara</p>
+        <div className="mt-1 flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="text-xl font-black">{nome}</h2>
+            <p className="mt-0.5 text-xs font-semibold text-[#D8E6F0]">Todas as datas de abate que ainda possuem matéria-prima disponível{quarteio ? ` em ${quarteio.toLowerCase()}` : ""}.</p>
+          </div>
+          <span className="rounded-full bg-white/15 px-3 py-1 text-xs font-black">{porData.length} data(s)</span>
+        </div>
+      </div>
+      <CardContent className="p-4 sm:p-5">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <div className="rounded-xl border border-[#C7D7E3] bg-[#F2F7FA] p-3"><p className="text-[10px] font-black uppercase text-[#607A96]">Datas disponíveis</p><p className="mt-1 text-2xl font-black text-[#173D6E]">{porData.length}</p></div>
+          <div className="rounded-xl border border-[#A9CFBF] bg-[#EDF8F3] p-3"><p className="text-[10px] font-black uppercase text-[#39715E]">Peças disponíveis</p><p className="mt-1 text-2xl font-black text-[#08734F]">{numero.format(totalPecas)}</p></div>
+          <div className="rounded-xl border border-[#CFBF9D] bg-[#FBF7ED] p-3"><p className="text-[10px] font-black uppercase text-[#79633B]">Peso disponível</p><p className="mt-1 text-2xl font-black text-[#6A532A]">{numero.format(totalPeso)} kg</p></div>
+        </div>
+
+        <div className="mt-4 overflow-hidden rounded-xl border border-[#D5E0E9]">
+          <div className="bg-[#EAF1F6] px-4 py-2.5"><p className="text-xs font-black uppercase tracking-[0.08em] text-[#36546F]">Escolha a data que deseja projetar</p></div>
+          <div className="divide-y divide-[#DFE7ED]">
+            {porData.length ? porData.map((item) => (
+              <button key={item.data} type="button" onClick={() => onSelecionarData(item.data)} className="grid w-full gap-2 px-4 py-3 text-left transition hover:bg-[#F2F7FA] sm:grid-cols-[130px_1fr_120px_140px_auto] sm:items-center">
+                <span className="text-base font-black text-[#173D6E]">{formatarData(item.data)}</span>
+                <span className="text-xs font-bold text-[#607A96]">{[...item.quarteios].join(" · ")}</span>
+                <span className="font-black text-[#08734F]">{numero.format(item.quantidade)} peças</span>
+                <span className="font-black text-[#6A532A]">{numero.format(item.peso)} kg</span>
+                <span className="rounded-lg bg-[#174A78] px-3 py-2 text-center text-xs font-black text-white">Usar data</span>
+              </button>
+            )) : <p className="px-4 py-8 text-center text-sm font-bold text-[#607A96]">Não há datas disponíveis para os filtros selecionados.</p>}
+          </div>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
 function DatasDisponiveis({
   datas,
   carregando,
+  seqCamara,
+  onSelecionarCamara,
   onSelecionar,
 }: {
   datas: ProjecaoPecasDataDisponivel[];
   carregando: boolean;
+  seqCamara: string;
+  onSelecionarCamara: (valor: string) => void;
   onSelecionar: (item: ProjecaoPecasDataDisponivel) => void;
 }) {
+  const chaveCamara = (item: ProjecaoPecasDataDisponivel) => item.SEQCAMARA == null ? "SEM_CAMARA" : String(item.SEQCAMARA);
+  const datasVisiveis = seqCamara
+    ? datas.filter((item) => chaveCamara(item) === seqCamara)
+    : datas;
+  const camaraSelecionada = seqCamara
+    ? datas.find((item) => chaveCamara(item) === seqCamara)
+    : null;
+  const camaras = [...new Map(datas.map((item) => [chaveCamara(item), item])).entries()]
+    .sort(([, a], [, b]) => {
+      if (a.SEQCAMARA == null) return 1;
+      if (b.SEQCAMARA == null) return -1;
+      return String(a.CAMARA_REDUZIDA || a.CAMARA || a.SEQCAMARA).localeCompare(String(b.CAMARA_REDUZIDA || b.CAMARA || b.SEQCAMARA), "pt-BR");
+    });
+  const nomeCamara = (item?: ProjecaoPecasDataDisponivel | null) => item
+    ? item.CAMARA_REDUZIDA || item.CAMARA || (item.SEQCAMARA == null ? "Sem câmara" : `Câmara ${item.SEQCAMARA}`)
+    : "Todas as câmaras";
   return (
     <Card className="overflow-hidden border-[#CBD8E3] bg-white shadow-sm">
       <div className="flex items-center justify-between border-b border-[#D5E0E9] px-4 py-2.5">
         <div>
           <p className="text-[10px] font-black uppercase tracking-[0.12em] text-[#607A96]">Estoque por abate</p>
-          <h2 className="text-sm font-black text-[#173D6E]">Datas com peças disponíveis</h2>
+          <h2 className="text-sm font-black text-[#173D6E]">{seqCamara ? `Datas em ${nomeCamara(camaraSelecionada)}` : "Câmaras e datas disponíveis"}</h2>
         </div>
         <CalendarDays className="h-5 w-5 text-[#174A78]" />
       </div>
+      {!carregando && camaras.length > 0 && (
+        <div className="flex gap-2 overflow-x-auto border-b border-[#D5E0E9] bg-[#F7FAFC] px-3 py-2.5">
+          <button
+            type="button"
+            onClick={() => onSelecionarCamara("")}
+            className={`shrink-0 rounded-lg border px-3 py-2 text-left transition ${seqCamara === "" ? "border-[#174A78] bg-[#174A78] text-white" : "border-[#C8D7E3] bg-white text-[#173D6E] hover:border-[#7FA9C7]"}`}
+          >
+            <span className="block text-xs font-black">Todas</span>
+            <span className={`text-[10px] font-bold ${seqCamara === "" ? "text-[#DDEAF4]" : "text-[#607A96]"}`}>{camaras.length} opções</span>
+          </button>
+          {camaras.map(([chave, item]) => {
+            const registros = datas.filter((data) => chaveCamara(data) === chave);
+            const datasUnicas = new Set(registros.map((data) => data.DTAABATE.slice(0, 10))).size;
+            const quantidade = registros.reduce((total, data) => total + Number(data.QUANTIDADE_DISPONIVEL || 0), 0);
+            const selecionada = seqCamara === chave;
+            return (
+              <button
+                key={chave}
+                type="button"
+                onClick={() => onSelecionarCamara(chave)}
+                className={`min-w-32 shrink-0 rounded-lg border px-3 py-2 text-left transition ${selecionada ? "border-[#174A78] bg-[#174A78] text-white" : chave === "SEM_CAMARA" ? "border-[#D6A24B] bg-[#FFF8E8] text-[#704A08] hover:border-[#B98325]" : "border-[#C8D7E3] bg-white text-[#173D6E] hover:border-[#7FA9C7]"}`}
+              >
+                <span className="block text-xs font-black">{nomeCamara(item)}</span>
+                <span className={`mt-0.5 block text-[10px] font-bold ${selecionada ? "text-[#DDEAF4]" : "text-[#607A96]"}`}>{datasUnicas} data(s) · {numero.format(quantidade)} peças</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       <div className="max-h-40 overflow-auto">
-        <table className="w-full min-w-[480px] text-left text-[11px]">
+        <table className="w-full min-w-[590px] text-left text-[11px]">
           <thead className="sticky top-0 bg-[#EAF1F6] text-[#36546F]">
             <tr>
               <th className="px-3 py-2 font-black uppercase">Data</th>
               <th className="px-3 py-2 font-black uppercase">Partição</th>
+              <th className="px-3 py-2 font-black uppercase">Câmara</th>
               <th className="px-3 py-2 text-right font-black uppercase">Peças</th>
               <th className="px-3 py-2 text-right font-black uppercase">Cortes</th>
             </tr>
           </thead>
           <tbody>
             {carregando ? (
-              <tr><td colSpan={4} className="px-3 py-5 text-center font-bold text-[#607A96]"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Buscando estoque...</td></tr>
-            ) : datas.length ? datas.map((item, indice) => (
+              <tr><td colSpan={5} className="px-3 py-5 text-center font-bold text-[#607A96]"><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Buscando estoque...</td></tr>
+            ) : datasVisiveis.length ? datasVisiveis.map((item, indice) => (
               <tr
-                key={`${item.DTAABATE}-${item.QUARTEIO}-${indice}`}
+                key={`${item.DTAABATE}-${item.QUARTEIO}-${item.SEQCAMARA ?? "sem-camara"}-${indice}`}
                 className="cursor-pointer border-t border-[#DFE7ED] hover:bg-[#F0F6FA]"
                 onClick={() => onSelecionar(item)}
                 title="Usar esta data e partição na projeção"
               >
                 <td className="whitespace-nowrap px-3 py-2 font-black text-[#173D6E]">{formatarData(item.DTAABATE)}</td>
                 <td className="px-3 py-2 font-bold text-[#526A80]">{item.QUARTEIO}</td>
+                <td className="px-3 py-2 font-black text-[#315F88]">{item.CAMARA_REDUZIDA || item.CAMARA || (item.SEQCAMARA ? `Câmara ${item.SEQCAMARA}` : "Sem câmara")}</td>
                 <td className="px-3 py-2 text-right text-sm font-black text-[#08734F]">{numero.format(item.QUANTIDADE_DISPONIVEL)}</td>
                 <td className="px-3 py-2 text-right font-bold text-[#526A80]">{numero.format(item.TIPOS_PRODUTO)}</td>
               </tr>
             )) : (
-              <tr><td colSpan={4} className="px-3 py-5 text-center font-bold text-[#607A96]">Nenhuma data com estoque encontrada.</td></tr>
+              <tr><td colSpan={5} className="px-3 py-5 text-center font-bold text-[#607A96]">{seqCamara ? "Esta opção não possui peças disponíveis em nenhuma data de abate." : "Nenhuma câmara ou data com estoque encontrada."}</td></tr>
             )}
           </tbody>
         </table>
@@ -223,6 +380,7 @@ function ResultadoProjecao({ projecao }: { projecao: ProjecaoPecasProjecaoRespon
   const totalSequencias = sequenciasConsultadas.length;
   const totalClassificadas = Math.max(0, totalSequencias - sequenciasSemClassificacao.length);
   const cobertura = totalSequencias > 0 ? (totalClassificadas / totalSequencias) * 100 : 0;
+  const datasAnalisadas = projecao.DATAS_ABATE || (projecao.DTAABATE ? [projecao.DTAABATE] : []);
   const estiloCobertura = cobertura >= 99.999
     ? "border-[#7AC7A7] bg-[#E8F6EF] text-[#08734F]"
     : cobertura >= 50
@@ -230,10 +388,11 @@ function ResultadoProjecao({ projecao }: { projecao: ProjecaoPecasProjecaoRespon
       : "border-[#E8A4A4] bg-[#FDECEC] text-[#B42318]";
   return (
     <section className="mt-4 space-y-4">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-7">
         {[
-          ["Data de abate", formatarData(projecao.DTAABATE)],
+          ["Data de abate", datasAnalisadas.length > 1 ? `${datasAnalisadas.length} datas analisadas` : formatarData(datasAnalisadas[0])],
           ["Quarteio", projecao.QUARTEIO === "TODOS" ? "Todos" : projecao.QUARTEIO],
+          ["Câmara", projecao.CAMARA || (projecao.SEQCAMARA ? `Câmara ${projecao.SEQCAMARA}` : "Todas")],
           ["Padrão de corte", projecao.PADRAO_CORTE === "ELEGIVEIS" ? "Sem TFRIO / CONSERVA" : projecao.PADRAO_CORTE],
           ["Quantidade disponível", numero.format(projecao.QUANTIDADE_DISPONIVEL)],
           ["Peso líquido", `${numero.format(projecao.PESO_LIQUIDO_DISPONIVEL)} kg`],
@@ -303,14 +462,14 @@ function ResultadoProjecao({ projecao }: { projecao: ProjecaoPecasProjecaoRespon
           <div className="border-b border-[#D5E0E9] px-5 py-4"><h2 className="font-black text-[#173D6E]">Matéria-prima disponível por corte</h2><p className="text-xs text-[#6B7F92]">Dados agrupados diretamente da VCGV_MATPRIMA_DISPONIVEL.</p></div>
           <div className="overflow-x-auto">
             <table className="w-full min-w-[760px] text-left text-xs">
-              <thead className="bg-[#EAF1F6] text-[#36546F]"><tr>{["SEQ produto", "Produto", "Quarteio", "Quantidade disponível", "Peso líquido"].map((item) => <th key={item} className="px-4 py-3 font-black uppercase">{item}</th>)}</tr></thead>
-              <tbody>{projecao.ITENS.map((item) => <tr key={`${item.SEQPRODUTO}-${item.QUARTEIO}`} className="border-t border-[#D9E3EA] hover:bg-[#F4F8FB]"><td className="px-4 py-3 font-black text-[#174A78]">{item.SEQPRODUTO}</td><td className="px-4 py-3 font-bold text-[#173D6E]">{item.PRODUTO}</td><td className="px-4 py-3 font-black text-[#0F766E]">{item.QUARTEIO}</td><td className="px-4 py-3 text-base font-black text-[#173D6E]">{numero.format(item.QUANTIDADE_DISPONIVEL)}</td><td className="px-4 py-3 font-black text-[#173D6E]">{numero.format(item.PESO_LIQUIDO_DISPONIVEL)} kg</td></tr>)}</tbody>
+              <thead className="bg-[#EAF1F6] text-[#36546F]"><tr>{["Data de abate", "SEQ produto", "Produto", "Quarteio", "Câmara", "Quantidade disponível", "Peso líquido"].map((item) => <th key={item} className="px-4 py-3 font-black uppercase">{item}</th>)}</tr></thead>
+              <tbody>{projecao.ITENS.map((item) => <tr key={`${item.DTAABATE}-${item.SEQPRODUTO}-${item.QUARTEIO}-${item.SEQCAMARA ?? "sem-camara"}`} className="border-t border-[#D9E3EA] hover:bg-[#F4F8FB]"><td className="whitespace-nowrap px-4 py-3 font-black text-[#315F88]">{formatarData(item.DTAABATE)}</td><td className="px-4 py-3 font-black text-[#174A78]">{item.SEQPRODUTO}</td><td className="px-4 py-3 font-bold text-[#173D6E]">{item.PRODUTO}</td><td className="px-4 py-3 font-black text-[#0F766E]">{item.QUARTEIO}</td><td className="px-4 py-3 font-black text-[#315F88]">{item.CAMARA_REDUZIDA || item.CAMARA || (item.SEQCAMARA ? `Câmara ${item.SEQCAMARA}` : "Sem câmara")}</td><td className="px-4 py-3 text-base font-black text-[#173D6E]">{numero.format(item.QUANTIDADE_DISPONIVEL)}</td><td className="px-4 py-3 font-black text-[#173D6E]">{numero.format(item.PESO_LIQUIDO_DISPONIVEL)} kg</td></tr>)}</tbody>
             </table>
           </div>
         </Card>
 
         <Card className="border-[#CBD8E3] bg-white shadow-sm">
-          <div className="border-b border-[#D5E0E9] px-5 py-4"><h2 className="flex items-center gap-2 font-black text-[#173D6E]"><BarChart3 className="h-5 w-5" />Classificação projetada</h2><p className="text-xs text-[#6B7F92]">{numero.format(projecao.TOTAL_ANIMAIS_CLASSIFICADOS)} de {numero.format(sequenciasConsultadas.length)} sequências encontradas na API Beef Quality para a data.</p></div>
+          <div className="border-b border-[#D5E0E9] px-5 py-4"><h2 className="flex items-center gap-2 font-black text-[#173D6E]"><BarChart3 className="h-5 w-5" />Classificação projetada</h2><p className="text-xs text-[#6B7F92]">{numero.format(projecao.TOTAL_ANIMAIS_CLASSIFICADOS)} de {numero.format(sequenciasConsultadas.length)} sequências encontradas na API Beef Quality para {datasAnalisadas.length > 1 ? `as ${datasAnalisadas.length} datas da câmara` : "a data selecionada"}.</p></div>
           <CardContent className="space-y-4 p-5">
             {projecao.CLASSIFICACOES.map((classe) => <div key={classe.CLASSE}><div className="mb-1.5 flex items-end justify-between gap-3"><div><p className="font-black text-[#173D6E]">{PROJECAO_PECAS_CLASSE_LABELS[classe.CLASSE as ProjecaoPecasClasse] || classe.CLASSE}</p><p className="text-[11px] text-[#6B7F92]">{classe.QUANTIDADE_HISTORICA} animais na base</p></div><div className="text-right"><p className="text-lg font-black text-[#0F766E]">{numero.format(classe.PERCENTUAL_MEDIO)}%</p><p className="text-[11px] font-bold text-[#526A80]">proj. {numero.format(classe.QUANTIDADE_PROJETADA)} cortes</p></div></div><div className="h-2.5 overflow-hidden rounded-full bg-[#E5EDF3]"><div className="h-full rounded-full bg-[#1D6A8D]" style={{ width: `${Math.min(100, classe.PERCENTUAL_MEDIO)}%` }} /></div></div>)}
           </CardContent>

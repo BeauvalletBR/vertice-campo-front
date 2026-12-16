@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, CalendarRange, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Factory, FileSpreadsheet, PackageCheck, Save, Settings2, ShieldAlert, Upload, Warehouse } from "lucide-react";
+import { AlertTriangle, CalendarRange, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, Factory, FileSpreadsheet, PackageCheck, RotateCcw, Save, Search, Settings2, ShieldAlert, Upload, Warehouse, Weight } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -16,6 +16,7 @@ const shortDate = new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-d
 const formatKg = (value?: number | null) => `${kg.format(Number(value || 0))} kg`;
 const formatDate = (value?: string | null) => value ? new Intl.DateTimeFormat("pt-BR").format(new Date(`${String(value).slice(0, 10)}T12:00:00`)) : "Não definida";
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : "Não foi possível concluir a operação.";
+const WeightChangedFlag = ({ changed, count = 1 }: { changed?: boolean; count?: number }) => changed ? <span className="inline-flex items-center rounded-full border border-amber-600 bg-amber-100 px-2 py-0.5 text-[8px] font-black uppercase text-amber-950" title={`${count} peso(s) ajustado(s) manualmente pelo PCP`}><Weight className="mr-1 h-3 w-3" />Peso manipulado</span> : null;
 const decisionStyle: Record<string, string> = {
   INICIAR: "border-emerald-300 bg-emerald-50 text-emerald-800", PROXIMO: "border-blue-300 bg-blue-50 text-blue-800",
   ENCAMINHADO: "border-cyan-300 bg-cyan-50 text-cyan-800", PROGRAMAR: "border-slate-300 bg-slate-50 text-slate-700", CRITICO: "border-red-300 bg-red-50 text-red-800",
@@ -43,6 +44,9 @@ const recommendationHeadline = (recommendation: PcpRecommendation) => ({
 
 export function PcpWorkspace({ view, data, reload }: { view: PcpView | "CONTRATOS" | "ESTOQUE"; data: ContractsPanelResponse; reload: () => Promise<void> }) {
   const isMaintenanceView = view === "RECOMENDACAO";
+  const calendarContracts = data.pcp_config?.OCULTAR_CONTRATOS_HOJE === "S"
+    ? data.contratos.filter((contract) => dateKey(parseDateOnly(contract.DATA_INCLUSAO_ERP || contract.DTACONTRATO) || new Date(0)) !== dateKey(new Date()))
+    : data.contratos;
 
   if (isMaintenanceView) {
     const title = view === "RECOMENDACAO" ? "Recomendação PCP" : "Calendário de ocupação do estoque";
@@ -50,7 +54,7 @@ export function PcpWorkspace({ view, data, reload }: { view: PcpView | "CONTRATO
   }
 
   return <>
-    <section className={view === "CALENDARIO_EMBARQUE" ? "block" : "hidden"} aria-hidden={view !== "CALENDARIO_EMBARQUE"}><ShipmentCalendar contracts={data.contratos} /></section>
+    <section className={view === "CALENDARIO_EMBARQUE" ? "block" : "hidden"} aria-hidden={view !== "CALENDARIO_EMBARQUE"}><ShipmentCalendar contracts={calendarContracts} /></section>
     <section className={view === "LINHA_TEMPO" ? "block" : "hidden"} aria-hidden={view !== "LINHA_TEMPO"}><Timeline planning={data.planejamento} /></section>
     <section className={view === "IMPORTACAO" ? "block" : "hidden"} aria-hidden={view !== "IMPORTACAO"}><SpreadsheetImport configured={data.pcp_estrutura_configurada} reload={reload} /></section>
     <section className={view === "CONFIGURACAO" ? "block" : "hidden"} aria-hidden={view !== "CONFIGURACAO"}><Configuration data={data} reload={reload} /></section>
@@ -388,7 +392,7 @@ function Configuration({ data, reload }: { data: ContractsPanelResponse; reload:
     catch (error) { toast.error(errorMessage(error)); }
     finally { setSaving(false); }
   };
-  return <div className="grid gap-4 xl:grid-cols-[1.4fr_1fr]">
+  return <div className="space-y-4"><div className="grid gap-4 xl:grid-cols-[1.4fr_1fr]">
     <Card className="border-[#CEDAE5] shadow-sm"><CardContent className="p-5">
       <h2 className="flex items-center gap-2 text-base font-black text-[#173D6E]"><Settings2 className="h-5 w-5" />Configuração da desossa</h2>
       <p className="mt-1 text-xs text-[#6A7E91]">Parâmetros versionados usados nas projeções.</p>
@@ -417,6 +421,12 @@ function Configuration({ data, reload }: { data: ContractsPanelResponse; reload:
         <Field label="Alerta resfriado" value={form.ALERTA_RESFRIADO_KG} onChange={(v) => setNumber("ALERTA_RESFRIADO_KG", v)} />
         <Field label="Limite resfriado" value={form.LIMITE_RESFRIADO_KG} onChange={(v) => setNumber("LIMITE_RESFRIADO_KG", v)} />
       </div>
+      <SubTitle>Regras gerais dos contratos</SubTitle>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <ConfigurationToggle label="Ocultar contratos incluídos hoje" description="Retira os contratos criados hoje das telas operacionais." checked={form.OCULTAR_CONTRATOS_HOJE === "S"} onChange={(checked) => setForm((current) => ({ ...current, OCULTAR_CONTRATOS_HOJE: checked ? "S" : "N" }))} />
+        <ConfigurationToggle label="Desconsiderar congelado de hoje" description="Não libera a produção congelada do dia para alocação." checked={form.IGNORAR_PROD_HOJE_CONG !== "N"} onChange={(checked) => setForm((current) => ({ ...current, IGNORAR_PROD_HOJE_CONG: checked ? "S" : "N" }))} />
+        <ConfigurationToggle label="Desconsiderar resfriado de hoje" description="Não libera a produção resfriada do dia para alocação." checked={form.IGNORAR_PROD_HOJE_RESF !== "N"} onChange={(checked) => setForm((current) => ({ ...current, IGNORAR_PROD_HOJE_RESF: checked ? "S" : "N" }))} />
+      </div>
       <div className="mt-6 flex justify-end"><Button onClick={() => void save()} disabled={saving || !data.pcp_estrutura_configurada} className="bg-[#173D6E]"><Save className="mr-2 h-4 w-4" />{saving ? "Salvando..." : "Salvar configuração"}</Button></div>
     </CardContent></Card>
     <Card className="border-[#B8CCDC] bg-[#F8FAFC] shadow-sm"><CardContent className="p-5">
@@ -434,7 +444,44 @@ function Configuration({ data, reload }: { data: ContractsPanelResponse; reload:
         <Preview label="Base de miúdos" value={gross} />
       </div>
     </CardContent></Card>
+  </div>
+  <ContractWeightConfiguration data={data} reload={reload} />
   </div>;
+}
+
+function ConfigurationToggle({ label, description, checked, onChange }: { label: string; description: string; checked: boolean; onChange: (checked: boolean) => void }) {
+  return <button type="button" role="switch" aria-checked={checked} onClick={() => onChange(!checked)} className={`flex min-h-24 items-start justify-between gap-3 rounded-xl border p-4 text-left transition ${checked ? "border-[#3D759E] bg-[#EAF3F9]" : "border-[#D1DCE5] bg-[#F8FAFC]"}`}><span><span className="block text-xs font-black text-[#173D6E]">{label}</span><span className="mt-1 block text-[10px] font-semibold leading-4 text-[#667B90]">{description}</span></span><span className={`mt-0.5 flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition ${checked ? "bg-[#174A78]" : "bg-[#B9C8D4]"}`}><span className={`h-5 w-5 rounded-full bg-white shadow transition ${checked ? "translate-x-5" : "translate-x-0"}`} /></span></button>;
+}
+
+function ContractWeightConfiguration({ data, reload }: { data: ContractsPanelResponse; reload: () => Promise<void> }) {
+  const [search, setSearch] = useState("");
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState<string | null>(null);
+  const term = search.trim().toUpperCase();
+  const contracts = data.contratos.filter((contract) => !term || `${contract.NROCONTRATO} ${contract.NOMERAZAO} ${contract.PRODUTOS.map((item) => `${item.SEQPRODUTO} ${item.DESCRICAO}`).join(" ")}`.toUpperCase().includes(term));
+  const manipulatedCount = data.contratos.reduce((total, contract) => total + Number(contract.QTD_PESOS_MANIPULADOS || 0), 0);
+  const saveWeight = async (contract: ExportContract, product: ExportContract["PRODUTOS"][number], active: boolean) => {
+    const key = `${contract.SEQCONTRATO}-${product.SEQPRODUTO}`;
+    const weight = Number((values[key] ?? String(product.PESOCONTRATO)).replace(",", "."));
+    if (active && (!Number.isFinite(weight) || weight < 0)) return toast.warning("Informe um peso válido.");
+    setSaving(key);
+    try {
+      const result = await contractsApi.saveContractWeight({ seqcontrato: contract.SEQCONTRATO, seqproduto: product.SEQPRODUTO, peso_ajustado: active ? weight : Number(product.PESOCONTRATO_ERP || product.PESOCONTRATO), motivo: reasons[key] || null, ativo: active, versao: product.PESO_AJUSTE_VERSAO });
+      toast.success(result.message);
+      await reload();
+    } catch (error) { toast.error(errorMessage(error)); }
+    finally { setSaving(null); }
+  };
+  return <Card className="overflow-hidden border-[#B8CCDC] shadow-sm"><CardContent className="p-0">
+    <div className="flex flex-col gap-3 border-b border-[#D5E0E9] bg-[#F7F9FB] p-5 lg:flex-row lg:items-center lg:justify-between"><div><h2 className="flex items-center gap-2 text-base font-black text-[#173D6E]"><Weight className="h-5 w-5" />Edição controlada do peso dos contratos</h2><p className="mt-1 text-xs font-semibold text-[#667B90]">O peso original do ERP é preservado. Quando houver ajuste, o novo peso será usado em saldo, cobertura, risco e planejamento.</p></div><label className="relative block min-w-[300px]"><Search className="absolute left-3 top-2.5 h-4 w-4 text-[#71869A]" /><Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Contrato, cliente ou produto" className="pl-9" /></label></div>
+    {manipulatedCount > 0 && <div className="mx-4 mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs font-bold text-amber-950"><WeightChangedFlag changed count={manipulatedCount} /><span>{manipulatedCount} item(ns) contratual(is) usam peso definido pelo PCP.</span></div>}
+    {!data.ajustes_operacionais_configurados && <div className="m-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs font-bold text-amber-900">Execute <code>sql/migrar_configuracoes_operacionais_contratos.sql</code> para habilitar esta área.</div>}
+    <div className="max-h-[560px] overflow-auto"><Table className="min-w-[1080px]"><TableHeader className="sticky top-0 z-10 bg-[#EAF1F6]"><TableRow><TableHead>Contrato / cliente</TableHead><TableHead>Produto</TableHead><TableHead className="text-right">Peso ERP</TableHead><TableHead className="text-right">Peso utilizado</TableHead><TableHead>Ajustar para</TableHead><TableHead>Motivo</TableHead><TableHead className="text-right">Ações</TableHead></TableRow></TableHeader><TableBody>{contracts.flatMap((contract) => contract.PRODUTOS.map((product) => {
+      const key = `${contract.SEQCONTRATO}-${product.SEQPRODUTO}`;
+      return <TableRow key={key} className={product.PESO_MANIPULADO ? "bg-[#FFF8E8]" : ""}><TableCell><p className="font-mono text-xs font-black text-[#15508A]">{contract.NROCONTRATO}</p><p className="mt-1 max-w-[250px] truncate text-[10px] font-bold text-[#526A80]">{contract.NOMERAZAO}</p></TableCell><TableCell><p className="text-xs font-black text-[#173D6E]">{product.SEQPRODUTO}</p><p className="max-w-[260px] truncate text-[10px] text-[#667B90]">{product.DESCRICAO}</p></TableCell><TableCell className="text-right text-xs font-bold">{formatKg(product.PESOCONTRATO_ERP ?? product.PESOCONTRATO)}</TableCell><TableCell className="text-right"><p className="text-xs font-black text-[#173D6E]">{formatKg(product.PESOCONTRATO)}</p>{product.PESO_MANIPULADO && <span className="rounded-full bg-[#A45C00] px-2 py-0.5 text-[8px] font-black uppercase text-white">Peso manipulado</span>}</TableCell><TableCell><Input type="number" min="0" step="0.001" value={values[key] ?? String(product.PESOCONTRATO)} onChange={(event) => setValues((current) => ({ ...current, [key]: event.target.value }))} className="w-36 font-black" /></TableCell><TableCell><Input value={reasons[key] ?? product.PESO_AJUSTE_MOTIVO ?? ""} onChange={(event) => setReasons((current) => ({ ...current, [key]: event.target.value }))} placeholder="Motivo do ajuste" className="min-w-52" /></TableCell><TableCell className="text-right"><div className="flex justify-end gap-1"><Button size="sm" disabled={!data.ajustes_operacionais_configurados || saving === key} onClick={() => void saveWeight(contract, product, true)} className="bg-[#174A78]"><Save className="mr-1 h-3.5 w-3.5" />Salvar</Button>{product.PESO_MANIPULADO && <Button size="sm" variant="outline" disabled={saving === key} onClick={() => void saveWeight(contract, product, false)} className="border-[#B98325] text-[#7B5008]"><RotateCcw className="mr-1 h-3.5 w-3.5" />Restaurar ERP</Button>}</div></TableCell></TableRow>;
+    }))}</TableBody></Table></div>
+  </CardContent></Card>;
 }
 
 function SpreadsheetImport({ configured, reload }: { configured: boolean; reload: () => Promise<void> }) {
