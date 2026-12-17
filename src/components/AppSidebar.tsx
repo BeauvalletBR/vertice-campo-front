@@ -361,6 +361,12 @@ export function AppSidebar() {
           access: APP_ROUTE_ACCESS.contratos,
           subItems: [
             {
+              title: "Configurações operacionais",
+              url: "/contratos/configuracao/operacional",
+              icon: Settings2,
+              access: APP_ROUTE_ACCESS.contratos,
+            },
+            {
               title: "Importar planilha",
               url: "/contratos/configuracao/importacao",
               icon: Upload,
@@ -370,13 +376,13 @@ export function AppSidebar() {
               title: "Recomendação PCP",
               url: "/contratos/configuracao/recomendacao",
               icon: Wrench,
-              access: APP_ROUTE_ACCESS.contratos,
+              access: APP_ROUTE_ACCESS.planejamentoSemanal,
             },
             {
               title: "Mapa de ocupação",
               url: "/contratos/configuracao/ocupacao",
               icon: Warehouse,
-              access: APP_ROUTE_ACCESS.contratos,
+              access: APP_ROUTE_ACCESS.planejamentoSemanal,
             },
           ],
         },

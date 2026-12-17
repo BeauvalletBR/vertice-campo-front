@@ -226,6 +226,12 @@ export interface ContractsPanelResponse {
   fila_produtos?: ContractProductQueueItem[];
   op_liberacao_configurada?: boolean;
   ajustes_operacionais_configurados?: boolean;
+  impacto_regras?: {
+    CONTRATOS_HOJE_QTD: number; CONTRATOS_HOJE_PESO: number;
+    PRODUCAO_HOJE_CONGELADO_PESO: number; PRODUCAO_HOJE_CONGELADO_LOTES: number; PRODUCAO_HOJE_CONGELADO_PRODUTOS: number;
+    PRODUCAO_HOJE_RESFRIADO_PESO: number; PRODUCAO_HOJE_RESFRIADO_LOTES: number; PRODUCAO_HOJE_RESFRIADO_PRODUTOS: number;
+    PRODUCAO_HOJE_NAO_CLASSIFICADA_PESO: number; PRODUCAO_HOJE_NAO_CLASSIFICADA_LOTES: number;
+  };
 }
 
 export interface ContractProductQueueItem {

@@ -74,6 +74,9 @@ export const canAccessAuthenticatedRoute = (
   if (pathname === "/escala" || pathname.startsWith("/escala/")) {
     return hasAccessToRule(user, APP_ROUTE_ACCESS.escala);
   }
+  if (pathname === "/contratos/configuracao/recomendacao" || pathname === "/contratos/configuracao/ocupacao") {
+    return hasAccessToRule(user, APP_ROUTE_ACCESS.planejamentoSemanal);
+  }
   if (pathname === "/contratos" || pathname.startsWith("/contratos/")) {
     return hasAccessToRule(user, APP_ROUTE_ACCESS.contratos);
   }

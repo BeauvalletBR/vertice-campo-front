@@ -31,6 +31,7 @@ import {
   Search,
   Send,
   Save,
+  Settings2,
   ShieldAlert,
   SlidersHorizontal,
   Tags,
@@ -86,6 +87,7 @@ const formatKg = (value: number | null | undefined) =>
   `${kgFormatter.format(Number(value || 0))} kg`;
 
 const ManipulatedWeightFlag = ({ contract, compact = false }: { contract: ExportContract; compact?: boolean }) => contract.PESO_MANIPULADO ? <span className={`inline-flex items-center rounded-full border border-amber-600 bg-amber-100 font-black uppercase text-amber-950 ${compact ? "ml-1 px-1.5 py-0.5 text-[7px]" : "px-2 py-1 text-[8px]"}`} title={`${contract.QTD_PESOS_MANIPULADOS || 1} peso(s) contratual(is) ajustado(s) pelo PCP`}><Weight className="mr-1 h-3 w-3" />Peso manipulado</span> : null;
+const ManipulatedProductWeightFlag = ({ product }: { product: ContractProduct }) => product.PESO_MANIPULADO ? <span className="inline-flex items-center whitespace-nowrap rounded-full border border-amber-600 bg-amber-100 px-1.5 py-0.5 text-[7px] font-black uppercase text-amber-950" title="O peso deste produto foi ajustado pelo PCP"><Weight className="mr-1 h-3 w-3" />Peso manipulado</span> : null;
 
 const formatDate = (value: string | null | undefined) => {
   if (!value) return "—";
@@ -345,6 +347,7 @@ const contractWorkspaceFromLocation = (
   if (pathname.endsWith("/alocados")) return "ALOCADOS";
   if (pathname.endsWith("/revisao-datas")) return "REVISAR_DATAS";
   if (pathname.endsWith("/calendario")) return "CALENDARIO_EMBARQUE";
+  if (pathname.endsWith("/configuracao/operacional")) return "CONFIGURACAO";
   if (pathname.endsWith("/configuracao/desossa")) return "CONFIGURACAO";
   if (pathname.endsWith("/configuracao/importacao")) return "IMPORTACAO";
   if (pathname.endsWith("/configuracao/calendario")) return "CALENDARIO_EMBARQUE";
@@ -368,7 +371,7 @@ const contractWorkspaceMeta = (view: ContractWorkspaceView) => {
   if (view === "ALOCACAO") return { icon: Boxes, eyebrow: "Estoque · Contratos", title: "Alocação de estoque", description: "Distribua apenas o estoque realmente livre, respeitando OP, pedidos e o limite de seis meses do estoque." };
   if (view === "ALOCADOS") return { icon: CheckCircle2, eyebrow: "Estoque · Conciliação", title: "Alocações existentes", description: "Consulte a origem de cada peso e ajuste somente a parcela manual editável." };
   if (view === "REVISAR_DATAS") return { icon: CalendarDays, eyebrow: "Estoque · Idade", title: "Revisão de datas", description: "Trate lotes com mais de seis meses, sem rastreabilidade ou que exigem decisão operacional." };
-  if (view === "CONFIGURACAO") return { icon: Factory, eyebrow: "Configuração PCP", title: "Configuração da desossa", description: "Defina premissas produtivas, quarteio, exportação e capacidade de estoque." };
+  if (view === "CONFIGURACAO") return { icon: Settings2, eyebrow: "Configuração PCP", title: "Configurações operacionais", description: "Defina regras gerais dos contratos, produção do dia e pesos controlados pelo PCP." };
   if (view === "IMPORTACAO") return { icon: FileSpreadsheet, eyebrow: "Configuração PCP", title: "Importar planilha", description: "Revise e aplique os dados operacionais da planilha de contratos." };
   if (view === "CALENDARIO_EMBARQUE") return { icon: CalendarDays, eyebrow: "PCP · Exportação", title: "Calendário de embarques", description: "Visualize contratos, cobertura e risco agrupados por data planejada." };
   if (view === "RECOMENDACAO") return { icon: ShieldAlert, eyebrow: "Configuração PCP", title: "Recomendação PCP", description: "Painel de recomendação temporariamente em manutenção." };
@@ -1185,6 +1188,37 @@ export default function Contratos() {
     }
   };
 
+  const applyContractWeightLocally = (change: { seqcontrato: number; seqproduto: number; peso: number; ativo: boolean; motivo?: string | null }) => {
+    setData((current) => {
+      if (!current) return current;
+      const contracts = current.contratos.map((contract) => {
+        if (contract.SEQCONTRATO !== change.seqcontrato) return contract;
+        const products = contract.PRODUTOS.map((product) => {
+          if (product.SEQPRODUTO !== change.seqproduto) return product;
+          const linked = Number(product.PESO_ATRELADO_TOTAL || 0);
+          return {
+            ...product,
+            PESOCONTRATO: change.peso,
+            PESO_MANIPULADO: change.ativo,
+            PESO_AJUSTE_MOTIVO: change.ativo ? change.motivo || null : null,
+            PESO_AJUSTE_VERSAO: Number(product.PESO_AJUSTE_VERSAO || 0) + 1,
+            SALDO_CONTRATO: Math.max(0, change.peso - linked),
+          };
+        });
+        const manipulated = products.filter((product) => product.PESO_MANIPULADO).length;
+        return {
+          ...contract,
+          PRODUTOS: products,
+          PESO_MANIPULADO: manipulated > 0,
+          QTD_PESOS_MANIPULADOS: manipulated,
+          PESO_TOTAL: products.reduce((total, product) => total + Number(product.PESOCONTRATO || 0), 0),
+          SALDO_TOTAL: products.reduce((total, product) => total + Number(product.SALDO_CONTRATO || 0), 0),
+        };
+      });
+      return { ...current, contratos: contracts };
+    });
+  };
+
   const pageMeta = contractWorkspaceMeta(workspaceView);
   const PageIcon = pageMeta.icon;
   const isContractOperations = workspaceView === "CONTRATOS"
@@ -1262,7 +1296,7 @@ export default function Contratos() {
         )}
 
         {data && (workspaceView === "IMPORTACAO" || workspaceView === "CONFIGURACAO" || workspaceView === "MANUAL" || workspaceView === "CALENDARIO_EMBARQUE" || workspaceView === "RECOMENDACAO" || workspaceView === "LINHA_TEMPO") && (
-          <PcpWorkspace view={workspaceView} data={data} reload={() => loadPanel(true)} />
+          <PcpWorkspace view={workspaceView} data={data} reload={() => loadPanel(true)} onWeightChange={applyContractWeightLocally} />
         )}
 
         {workspaceView === "VISAO_GERAL" && (
@@ -1396,7 +1430,7 @@ export default function Contratos() {
                     return [
                       <TableRow key={`main-${contract.SEQCONTRATO}`} className={coverageComplete ? "border-emerald-200 bg-emerald-50/80 hover:bg-emerald-100/70" : "border-[#DCE5ED] hover:bg-[#F8FAFC]"}>
                         <TableCell className="text-center"><Button variant="outline" size="sm" className="h-8 min-w-[50px] gap-1 border-[#B9CAD8] px-2 text-[#244B70]" title={isOpen ? "Fechar produtos" : "Abrir produtos"} aria-label={isOpen ? "Fechar produtos do contrato" : "Abrir produtos do contrato"} onClick={() => toggleExpanded(contract.SEQCONTRATO)}>{isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}<span className="text-[10px] font-black">{contract.PRODUTOS.length}</span></Button></TableCell>
-                        <TableCell><button type="button" onClick={() => toggleExpanded(contract.SEQCONTRATO)} className="font-mono text-xs font-black text-[#244B70] hover:underline">{contract.NROCONTRATO}</button><p className="mt-1 text-[10px] text-[#778A9D]">{formatDate(contract.DTACONTRATO)}</p>{coverageComplete && <span className="mt-1 inline-flex whitespace-nowrap rounded-full border border-emerald-300 bg-emerald-100 px-2 py-0.5 text-[9px] font-black uppercase tracking-wide text-emerald-800">Cobertura concluída</span>}</TableCell>
+                        <TableCell><button type="button" onClick={() => toggleExpanded(contract.SEQCONTRATO)} className="font-mono text-xs font-black text-[#244B70] hover:underline">{contract.NROCONTRATO}</button><div className="mt-1"><ManipulatedWeightFlag contract={contract} compact /></div><p className="mt-1 text-[10px] text-[#778A9D]">{formatDate(contract.DTACONTRATO)}</p>{coverageComplete && <span className="mt-1 inline-flex whitespace-nowrap rounded-full border border-emerald-300 bg-emerald-100 px-2 py-0.5 text-[9px] font-black uppercase tracking-wide text-emerald-800">Cobertura concluída</span>}</TableCell>
                         <TableCell><p className="truncate text-xs font-black text-[#173D6E]" title={contract.NOMERAZAO}>{contract.NOMERAZAO}</p>{contract.DESCONSIDERADO && contract.OBSERVACAO_DESCONSIDERACAO && <p className="mt-1 line-clamp-2 text-[10px] font-semibold text-amber-800" title={contract.OBSERVACAO_DESCONSIDERACAO}>{contract.OBSERVACAO_DESCONSIDERACAO}</p>}</TableCell>
                         <TableCell><p className="truncate text-xs font-semibold text-[#5D7185]" title={contract.PAISDESTINO || ""}>{contract.PAISDESTINO || "—"}</p></TableCell>
                         <TableCell><Input type="date" disabled={!data?.estrutura_configurada || saving === `config-${contract.SEQCONTRATO}`} value={inputDate(contract.DTA_EMBARQUE_PLANEJADA)} onChange={(event) => void saveConfig(contract, { DTA_EMBARQUE_PLANEJADA: event.target.value })} className="h-8 w-full min-w-[140px] px-2 text-[11px] [&::-webkit-calendar-picker-indicator]:cursor-pointer [&::-webkit-calendar-picker-indicator]:opacity-100" /></TableCell>
@@ -3282,8 +3316,8 @@ function StockAllocationWorkspace({
                       const canSave = configured && Number.isFinite(enteredWeight) && enteredWeight >= 0 && (maintenanceMode || (suggestedAddition > 0 && enteredWeight > 0));
                       const validity = validityStatus(product);
                       return (
-                        <TableRow key={key} className={reservationCoverageClass(product)}>
-                          <TableCell className="font-mono text-xs font-black text-[#173D6E]">{contract.NROCONTRATO}</TableCell>
+                        <TableRow key={key} className={`${reservationCoverageClass(product)} ${product.PESO_MANIPULADO ? "bg-amber-50" : ""}`}>
+                          <TableCell className="font-mono text-xs font-black text-[#173D6E]"><p>{contract.NROCONTRATO}</p><div className="mt-1"><ManipulatedProductWeightFlag product={product} /></div></TableCell>
                           <TableCell><p className="truncate text-xs font-bold text-[#304D68]" title={contract.NOMERAZAO}>{contract.NOMERAZAO}</p></TableCell>
                           <TableCell className="whitespace-nowrap text-xs font-semibold">{formatDate(contract.DTA_EMBARQUE_PLANEJADA || contract.DTA_EMBARQUE_ERP)}</TableCell>
                           <TableCell><button type="button" onClick={() => setValidityDetail({ contract, product })} className={`rounded-full border px-2 py-1 text-[9px] font-black uppercase ${validity.className}`}>{validityRuleLabel(product)}</button></TableCell>
@@ -3806,8 +3840,8 @@ function ModernStockOperationsLayout({
                       const key = candidateKey(contract.SEQCONTRATO, product.SEQPRODUTO);
                       const totalAttended = Number(product.PESO_EXPEDIDO || 0) + Number(product.PESO_ATRELADO_TOTAL || 0);
                       return (
-                        <TableRow key={key} onClick={() => setSelectedAllocatedKey(key)} className={`cursor-pointer ${key === selectedAllocatedKey ? "bg-blue-50 ring-1 ring-inset ring-blue-200" : "hover:bg-[#F7FAFC]"}`}>
-                          <TableCell><p className="font-mono text-xs font-black text-blue-700">{product.SEQPRODUTO}</p><p className="text-[10px] font-bold text-[#526A80]">{product.DESCRICAO}</p></TableCell>
+                        <TableRow key={key} onClick={() => setSelectedAllocatedKey(key)} className={`cursor-pointer ${key === selectedAllocatedKey ? "bg-blue-50 ring-1 ring-inset ring-blue-200" : product.PESO_MANIPULADO ? "bg-amber-50 hover:bg-amber-100/70" : "hover:bg-[#F7FAFC]"}`}>
+                          <TableCell><p className="font-mono text-xs font-black text-blue-700">{product.SEQPRODUTO}</p><p className="text-[10px] font-bold text-[#526A80]">{product.DESCRICAO}</p><div className="mt-1"><ManipulatedProductWeightFlag product={product} /></div></TableCell>
                           <TableCell><p className="font-mono text-xs font-black text-[#173D6E]">{contract.NROCONTRATO}</p><p className="max-w-[210px] truncate text-[10px] font-bold text-[#526A80]">{contract.NOMERAZAO}</p></TableCell>
                           <NumberCell value={product.PESOCONTRATO} />
                           <TableCell className="text-right text-xs font-black text-cyan-800">{formatKg(product.PESO_EXPEDIDO)}</TableCell>
@@ -4910,9 +4944,9 @@ function ContractDetails({ contract, configured, saving, notes, setNotes, onSave
           <TableBody>{contract.PRODUTOS.map((product) => {
             const key = `${contract.SEQCONTRATO}-${product.SEQPRODUTO}`;
             return (
-              <TableRow key={key} className={reservationCoverageClass(product)}>
+              <TableRow key={key} className={`${reservationCoverageClass(product)} ${product.PESO_MANIPULADO ? "border-amber-300 bg-amber-50 hover:bg-amber-100/70" : ""}`}>
                 <TableCell className="font-mono text-xs font-black text-[#244B70]">{product.SEQPRODUTO}</TableCell>
-                <TableCell><p className="truncate text-xs font-bold text-[#304D68]" title={product.DESCRICAO}>{product.DESCRICAO}</p></TableCell>
+                <TableCell><p className="truncate text-xs font-bold text-[#304D68]" title={product.DESCRICAO}>{product.DESCRICAO}</p><div className="mt-1"><ManipulatedProductWeightFlag product={product} /></div></TableCell>
                 <NumberCell value={product.PESOCONTRATO} />
                 <NumberCell value={product.PESO_DISPONIVEL_ERP} />
                 <TableCell>{(() => { const validity = validityStatus(product); return <div><span className={`inline-flex rounded-full border px-2 py-1 text-[9px] font-black uppercase ${validity.className}`}>{validity.label}</span><p className="mt-1 whitespace-nowrap text-[9px] font-semibold text-[#667B90]">{formatKg(product.PESO_ESTOQUE_ELEGIVEL)} elegíveis</p></div>; })()}</TableCell>

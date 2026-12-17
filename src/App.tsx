@@ -207,6 +207,8 @@ function ProtectedLayout() {
 
               <Route element={<ProtectedRoute {...APP_ROUTE_ACCESS.planejamentoSemanal} />}>
                 <Route path="/planejamento-semanal/*" element={<PlanejamentoSemanal />} />
+                <Route path="/contratos/configuracao/recomendacao" element={<Contratos />} />
+                <Route path="/contratos/configuracao/ocupacao" element={<Contratos />} />
                 <Route
                   path="/contratos/configuracao/desossa"
                   element={<Navigate to="/planejamento-semanal/configuracao" replace />}
