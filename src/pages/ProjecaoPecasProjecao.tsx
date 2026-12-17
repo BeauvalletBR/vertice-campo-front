@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, BarChart3, CalendarDays, Loader2, PackageSearch, Sparkles } from "lucide-react";
+import { AlertTriangle, BarChart3, CalendarDays, FileDown, Loader2, PackageSearch, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { exportarRelatorioProjecaoPecas, type ProjecaoPecasRelatorioSecao } from "@/lib/projecao-pecas-projecao-report";
 import {
   consultarDatasDisponiveisProjecaoPecas,
   gerarProjecaoMateriasPrimas,
@@ -62,6 +63,7 @@ export default function ProjecaoPecasProjecao() {
   const [carregando, setCarregando] = useState(false);
   const [datasDisponiveis, setDatasDisponiveis] = useState<ProjecaoPecasDataDisponivel[]>([]);
   const [carregandoDatas, setCarregandoDatas] = useState(true);
+  const [gerandoRelatorio, setGerandoRelatorio] = useState(false);
 
   const selecionarCamara = (valor: string) => {
     setSeqCamara(valor);
@@ -111,6 +113,89 @@ export default function ProjecaoPecasProjecao() {
       toast.error(error instanceof Error ? error.message : "Não foi possível gerar a projeção.");
     } finally {
       setCarregando(false);
+    }
+  };
+
+  const gerarRelatorio = async () => {
+    if (!projecao) {
+      toast.warning("Gere a projeção antes de exportar o relatório.");
+      return;
+    }
+    setGerandoRelatorio(true);
+    try {
+      let geral = projecao;
+      const secoes: ProjecaoPecasRelatorioSecao[] = [];
+      if (dataAbate) {
+        if (seqCamara) {
+          geral = await gerarProjecaoMateriasPrimas(dataAbate, quarteio, padraoCorte);
+        }
+        const registrosData = datasDisponiveis.filter((item) =>
+          item.DTAABATE.slice(0, 10) === dataAbate && (!quarteio || item.QUARTEIO === quarteio),
+        );
+        const opcoesCamara = [...new Map(registrosData.map((item) => [
+          item.SEQCAMARA == null ? "SEM_CAMARA" : String(item.SEQCAMARA),
+          item,
+        ])).entries()].filter(([chave]) => !seqCamara || chave === seqCamara);
+        const resultados = await Promise.allSettled(opcoesCamara.map(async ([chave, item]) => {
+          const resultado = chave === seqCamara && projecao.DATAS_ABATE?.length === 1
+            ? projecao
+            : await gerarProjecaoMateriasPrimas(
+              dataAbate,
+              quarteio,
+              padraoCorte,
+              chave !== "SEM_CAMARA" ? Number(chave) : undefined,
+              chave === "SEM_CAMARA",
+            );
+          return {
+            dataAbate,
+            camara: item.CAMARA_REDUZIDA || item.CAMARA || (chave === "SEM_CAMARA" ? "Sem câmara" : `Câmara ${chave}`),
+            projecao: resultado,
+          } satisfies ProjecaoPecasRelatorioSecao;
+        }));
+        resultados.forEach((resultado) => {
+          if (resultado.status === "fulfilled") secoes.push(resultado.value);
+        });
+        const falhas = resultados.filter((resultado) => resultado.status === "rejected").length;
+        if (falhas) toast.warning(`${falhas} câmara(s) não puderam ser detalhadas no relatório.`);
+      } else if (seqCamara) {
+        const datas = [...new Set(datasDisponiveis
+          .filter((item) => (item.SEQCAMARA == null ? "SEM_CAMARA" : String(item.SEQCAMARA)) === seqCamara && (!quarteio || item.QUARTEIO === quarteio))
+          .map((item) => item.DTAABATE.slice(0, 10)))].sort();
+        const referencia = datasDisponiveis.find((item) => (item.SEQCAMARA == null ? "SEM_CAMARA" : String(item.SEQCAMARA)) === seqCamara);
+        const nomeCamara = referencia?.CAMARA_REDUZIDA || referencia?.CAMARA || (seqCamara === "SEM_CAMARA" ? "Sem câmara" : `Câmara ${seqCamara}`);
+        const resultados = await Promise.allSettled(datas.map(async (data) => ({
+          dataAbate: data,
+          camara: nomeCamara,
+          projecao: await gerarProjecaoMateriasPrimas(
+            data,
+            quarteio,
+            padraoCorte,
+            seqCamara !== "SEM_CAMARA" ? Number(seqCamara) : undefined,
+            seqCamara === "SEM_CAMARA",
+          ),
+        } satisfies ProjecaoPecasRelatorioSecao)));
+        resultados.forEach((resultado) => {
+          if (resultado.status === "fulfilled") secoes.push(resultado.value);
+        });
+      }
+      if (secoes.length === 0) {
+        secoes.push({
+          dataAbate: dataAbate || projecao.DTAABATE || "",
+          camara: projecao.CAMARA || (projecao.SEQCAMARA ? `Câmara ${projecao.SEQCAMARA}` : "Todas as câmaras"),
+          projecao,
+        });
+      }
+      await exportarRelatorioProjecaoPecas({
+        geral,
+        secoes: secoes.sort((a, b) => a.dataAbate.localeCompare(b.dataAbate) || a.camara.localeCompare(b.camara, "pt-BR")),
+        quarteio: quarteio || "Todos",
+        padraoCorte: padraoCorte === "ELEGIVEIS" ? "Produtivos (sem TFRIO e CONSERVA)" : "Todos",
+      });
+      toast.success("Relatório da projeção gerado.");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Não foi possível gerar o relatório.");
+    } finally {
+      setGerandoRelatorio(false);
     }
   };
 
@@ -175,10 +260,16 @@ export default function ProjecaoPecasProjecao() {
                 <option value="TODOS">Todos</option>
               </select>
             </label>
-            <Button onClick={gerar} disabled={carregando || (!dataAbate && !seqCamara)} className="h-10 min-w-48 bg-[#174A78] font-black hover:bg-[#123B61]">
-              {carregando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PackageSearch className="mr-2 h-4 w-4" />}
-              {carregando ? "Consultando..." : dataAbate ? "Gerar projeção" : seqCamara ? "Analisar toda a câmara" : "Selecione uma câmara"}
-            </Button>
+            <div className="flex flex-col gap-2 sm:flex-row xl:flex-col 2xl:flex-row">
+              <Button onClick={gerar} disabled={carregando || gerandoRelatorio || (!dataAbate && !seqCamara)} className="h-10 min-w-48 bg-[#174A78] font-black hover:bg-[#123B61]">
+                {carregando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <PackageSearch className="mr-2 h-4 w-4" />}
+                {carregando ? "Consultando..." : dataAbate ? "Gerar projeção" : seqCamara ? "Analisar toda a câmara" : "Selecione uma câmara"}
+              </Button>
+              <Button type="button" variant="outline" onClick={() => void gerarRelatorio()} disabled={!projecao || gerandoRelatorio || carregando} className="h-10 border-[#174A78] font-black text-[#174A78] hover:bg-[#EAF1F6]">
+                {gerandoRelatorio ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <FileDown className="mr-2 h-4 w-4" />}
+                {gerandoRelatorio ? "Montando..." : "Relatório PDF"}
+              </Button>
+            </div>
           </CardContent>
         </Card>
 

@@ -86,6 +86,30 @@ export interface ConsultaCnpjPlanilha {
   }>;
 }
 
+export interface ConsultaCnpjValidacaoFornecedores {
+  coluna_seqfornecedor: string;
+  resumo: {
+    TOTAL_LINHAS: number;
+    FORNECEDORES_UNICOS: number;
+    PESSOAS_ENCONTRADAS: number;
+    PESSOAS_NAO_ENCONTRADAS: number;
+    CODIGOS_INVALIDOS: number;
+    CNPJS_APTOS: number;
+    DOCUMENTOS_INVALIDOS: number;
+    CPFS_ENCONTRADOS: number;
+  };
+  linhas: Array<{
+    numero_linha: number;
+    seqfornecedor?: number | null;
+    cnpj?: string | null;
+    cnpj_normalizado?: string | null;
+    validacao: string;
+    apto: boolean;
+    dados_originais: Record<string, unknown>;
+    origem_numerica: boolean;
+  }>;
+}
+
 const request = async <T>(path: string, options?: RequestInit): Promise<T> => {
   const response = await fetch(getBackendUrl(`/consulta-cnpj${path}`), {
     cache: "no-store",
@@ -116,6 +140,7 @@ export const consultaCnpjApi = {
     if (!response.ok) throw new Error(String(data?.detail || "Não foi possível ler a planilha."));
     return data as ConsultaCnpjPlanilha;
   },
+  validarFornecedores: (data: { coluna_seqfornecedor: string; linhas: Array<{ numero_linha: number; seqfornecedor: unknown; dados_originais: Record<string, unknown> }> }) => request<ConsultaCnpjValidacaoFornecedores>("/validar-fornecedores", { method: "POST", body: JSON.stringify(data) }),
   listarConfiguracoes: () => request<ConsultaCnpjConfig[]>("/configuracoes"),
   criarConfiguracao: (data: Record<string, unknown>) => request<{ success: boolean; id_config: number }>("/configuracoes", { method: "POST", body: JSON.stringify(data) }),
   editarConfiguracao: (id: number, data: Record<string, unknown>) => request<{ success: boolean }>(`/configuracoes/${id}`, { method: "PUT", body: JSON.stringify(data) }),
@@ -131,5 +156,5 @@ export const consultaCnpjApi = {
     if (params?.limite) query.set("limite", String(params.limite));
     return request<ConsultaCnpjDetalhe>(`/execucoes/${id}?${query.toString()}`);
   },
-  acaoExecucao: (id: number, acao: "PAUSAR" | "CONTINUAR" | "CANCELAR", idConfig?: number) => request<{ success: boolean }>(`/execucoes/${id}/acao`, { method: "POST", body: JSON.stringify({ acao, id_config: idConfig }) }),
+  acaoExecucao: (id: number, acao: "PAUSAR" | "CONTINUAR" | "CANCELAR" | "FINALIZAR_PENDENTES", idConfig?: number) => request<{ success: boolean }>(`/execucoes/${id}/acao`, { method: "POST", body: JSON.stringify({ acao, id_config: idConfig }) }),
 };
